@@ -20,3 +20,7 @@ Once a stack ships it, enable it in that backend, then verify a webtransport-go 
 ## Required
 
 - [Speak the draft 15/16 WebTransport handshake](/quest/m1/draft-15-handshake.md) - Go clients also need the handshake
+
+## Closes
+
+- [#605](https://github.com/moq-dev/web-transport/issues/605) - support the draft 15 handshake used by webtransport-go

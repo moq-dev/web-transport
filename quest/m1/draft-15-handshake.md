@@ -16,6 +16,6 @@ Settled in the 2026-12-04 import interview:
 - Send no `SETTINGS_WT_INITIAL_MAX_*`: draft 15 §5.1 enables flow control only when both endpoints send a non-zero one, so leaving them out keeps it off.
 - Verify with unit tests on SETTINGS and CONNECT bytes captured from webtransport-go, plus one recorded session of a Rust client against a webtransport-go server using `webtransport-h3`, listed in the PR's Validation. webtransport-go's server checks only its own `reset_stream_at` setting, so that direction works; a Go client against a Rust server waits on [RESET_STREAM_AT](/quest/m2/reset-stream-at.md). Don't add a Go toolchain or a Go test here; moq-dev/moq's interop suite runs the Go client against us.
 
-## Closes
+## Related
 
-- [#605](https://github.com/moq-dev/web-transport/issues/605) - support the draft 15 handshake used by webtransport-go
+- [#605](https://github.com/moq-dev/web-transport/issues/605) - support the draft 15 handshake used by webtransport-go; closes with [RESET_STREAM_AT](/quest/m2/reset-stream-at.md)
