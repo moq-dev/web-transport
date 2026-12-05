@@ -1,0 +1,22 @@
+# [S] Keep one-way QMux senders alive by probing a silent peer
+
+## Goal
+
+In Rust and JS, a qmux session that only sends stays open against a live peer that sends nothing back and no keep-alives of its own, such as TrevRPC's Go, Erlang, and JS implementations. A peer that vanishes while our writes still land in the kernel's buffer still times out.
+
+## Plan
+
+[#341](https://github.com/moq-dev/web-transport/pull/341) made a send restart the idle timer only once per receive (RFC 9000 §10.1), which fixed the vanished-peer hang. The keep-alive QX_PING is gated on silence on our own send side, a third of the idle window without sending, so a steady sender never pings. With a peer that never speaks, the session idles out mid-write. The issue has a reproduction.
+
+Settled in the 2026-12-04 import interview, after checking moq-dev/moq's qmux:
+
+- Fix it here, in `rs/qmux` and `js/qmux`, although moq-dev/moq's qmux replaces both: it is an interop bug in the published 0.7.x crate.
+- Match moq's rule (Rust `kuic`'s `connection/keep_alive.rs`, js/qmux's `#idleLoop`). Keep #341's once-per-receive send credit, and send QX_PING once the peer has been unheard for 3/10 of the idle timeout, whatever we sent meanwhile. Rejected: draft-02 §7.1 as written, which brings back the vanished-peer hang. Also rejected: the reporter's probe armed only by sends since the last receive, which would add a second ping path and differ from moq.
+- As today, a session idle in both directions stays open while the peer answers pings.
+- Not in scope: moq's `stale` flag.
+
+Turn the issue's reproduction into a test in each language, and keep the existing vanished-peer tests, such as js's "a silent peer idle-closes even while our own writes land".
+
+## Closes
+
+- [#565](https://github.com/moq-dev/web-transport/issues/565) - idle timer deviates from draft-02 §7.1, so a one-way sender times out
