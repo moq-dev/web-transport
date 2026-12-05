@@ -12,7 +12,7 @@ Decided with the maintainer on 2026-11-06 (planning interview, following moq's [
 
 - rind only: one provider, no exclusion gate. rind's MIGRATE.md advises libraries to keep their old backend as the default. The maintainer chose rind only anyway, and planned rind support for every target ring or aws-lc-rs builds (except wasm) in rind's own tree instead.
 - Switch now, without waiting on rind's new targets. Every target this repo releases (Linux, macOS, Windows, iOS and Android on x86_64/aarch64/armv7) is one rind supports today.
-- ~~A CPU rind refuses is an error at a builder's finishing method (a new `UnsupportedCpu` variant).~~ Superseded 2026-12-04: rind 0.4 needs no runtime CPU check, so no crate has an `UnsupportedCpu` error (web-transport-quinn's is deleted by the fix for [#608](https://github.com/moq-dev/web-transport/issues/608)). Crates require rind 0.5 and rind-rustls 0.23.5 or later. A rustls provider the process already installed is still used first.
+- ~~A CPU rind refuses is an error at a builder's finishing method (a new `UnsupportedCpu` variant).~~ Superseded 2026-12-04: rind 0.4 needs no runtime CPU check, so no crate has an `UnsupportedCpu` error (web-transport-quinn's is deleted by [#611](https://github.com/moq-dev/web-transport/pull/611)). Crates require rind 0.4 and rind-rustls 0.23.4 or later. A rustls provider the process already installed is still used first.
 - One child per crate. Each removes its own crate's features and updates its README, feature docs and CPU requirements inline. There is no separate docs page.
 - iroh-relay's `server` feature still enables ring. web-transport-iroh doesn't use it.
 
