@@ -2,7 +2,7 @@
 
 ## Goal
 
-web-transport-proto rejects CONNECT request and response header values containing non-ASCII bytes with `InvalidHttpHeaderValue`, whichever `http` 1.x release resolves, and a test pins that.
+web-transport-proto rejects CONNECT request and response header values containing non-ASCII UTF-8 with `InvalidHttpHeaderValue`, whichever `http` 1.x release resolves, and a test pins that. Values that aren't UTF-8 at all already fail earlier, in QPACK decoding, with `QpackError`; that stays.
 
 ## Plan
 

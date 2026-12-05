@@ -16,7 +16,7 @@ Settled in the 2026-12-04 import interview, after checking moq-dev/moq's qmux:
 - As today, a session idle in both directions stays open while the peer answers pings.
 - Not in scope: moq's `stale` flag.
 
-Turn the issue's reproduction into a test in each language, and keep the existing vanished-peer tests, such as js's "a silent peer idle-closes even while our own writes land".
+Liveness is proven by any record from the peer, including its QX_PING response, which draft-02 requires every peer to send. Turn the issue's reproduction into a test in each language, with the otherwise silent peer answering QX_PING, as TrevRPC's implementations do. The issue's peer, which answers nothing, can't be told apart from a vanished one and should still time out, and keep the existing vanished-peer tests, such as js's "a silent peer idle-closes even while our own writes land".
 
 ## Closes
 
