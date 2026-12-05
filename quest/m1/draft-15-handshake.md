@@ -12,7 +12,8 @@ Settled in the 2026-12-04 import interview:
 
 - Servers accept and advertise `SETTINGS_WT_ENABLED` and accept both `webtransport-h3` and `webtransport`. Check whether Safari also needs `SETTINGS_WT_MAX_SESSIONS` (`0x14e9cd29`); webtransport-go advertises it for Safari.
 - Clients always send `SETTINGS_WT_ENABLED`. They send `webtransport-h3` only when the server's SETTINGS carried it, otherwise `webtransport`, so servers older than draft 15 keep working.
-- The change lives in web-transport-proto, and every backend that uses proto picks it up. Check each backend's handshake path, as well as the FFI, node, and WASM surfaces, for anything that hard-codes the old token or settings.
+- The encoding and decoding live in web-transport-proto, but each backend's `Settings::accept` drops the peer's SETTINGS today (for example `rs/web-transport-quinn/src/settings.rs`), and `ConnectRequest` hard-codes `:protocol webtransport`. So every backend keeps the server's SETTINGS and passes the chosen token to the CONNECT encoder. Check the FFI, node, and WASM surfaces for anything else that hard-codes the old token or settings.
+- Send no `SETTINGS_WT_INITIAL_MAX_*`: draft 15 §5.1 enables flow control only when both endpoints send a non-zero one, so leaving them out keeps it off.
 - Verify with unit tests on SETTINGS and CONNECT bytes captured from webtransport-go, plus one recorded session against webtransport-go in both directions, listed in the PR's Validation. Don't add a Go toolchain or a Go test here; moq-dev/moq's interop suite runs the Go client against us.
 
 ## Closes

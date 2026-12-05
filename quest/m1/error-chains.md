@@ -13,6 +13,7 @@ Settled in the 2026-12-04 import interview:
 - Cover all Rust crates, not only quinn, since callers switch backends behind one API.
 - Pure wrappers that add no context become `#[error(transparent)]`. Variants that add context keep their prefix and drop `{0}`, as the `std::error::Error` docs recommend.
 - Types stay unchanged. Display text changes, which is a behavior change without `!`; say so in the changelog. Callers that print only the top-level `Display` lose the cause on context-adding variants.
+- The bindings print only the top-level `Display`: the FFI's `err.to_string()` mappers (`rs/web-transport-ffi/src/error.rs`) and napi's `Error::from_reason(e.to_string())` (`rs/web-transport-node/src/lib.rs`). Make them render the whole source chain, so Python, Kotlin, Swift, and Node users keep the cause.
 - Add a test that walks the chain of a closed session's error and asserts that no message repeats.
 
 ## Closes

@@ -11,8 +11,8 @@ There is no committed `Cargo.lock`, so `rind-rustls = "0.23"` resolves to 0.23.4
 Settled in the 2026-12-04 import interview:
 
 - Require `rind = "0.5"` and `rind-rustls = "0.23.5"`, the newest releases. A floor below 0.23.4 cannot compile.
-- rind 0.4 removed `rind::cpu::check()` ("rind needs no runtime CPU check"). Delete `crypto::UnsupportedCpu`, `ConfigError::UnsupportedCpu`, `ClientError::UnsupportedCpu`, and `ServerError::UnsupportedCpu`, along with the mapping in `rs/web-transport-ffi/src/error.rs`, the README's CPU paragraph, and the `installed_provider_and_cpu_refusal` test. This is a breaking (`!`) change; give migration notes.
-- rind's HKDF extract and expand return `Result`, which fails only in rind-fips. If no error is left to return, `TokenKey::new` and `ResetKey::new` become infallible.
+- rind 0.4 removed `rind::cpu::check()` ("rind needs no runtime CPU check"). Delete `crypto::UnsupportedCpu`, `ConfigError::UnsupportedCpu`, `ClientError::UnsupportedCpu`, and `ServerError::UnsupportedCpu`. `crypto::default_provider()` returns `Provider`. Update their dependents: the FFI mapping in `rs/web-transport-ffi/src/error.rs`, its callers in the FFI, `rs/web-transport` tests, examples, and READMEs, the `Client::default()` panic docs, and the `installed_provider_and_cpu_refusal` test. In the README, drop the refusal sentences but keep the supported-architecture line. This is a breaking (`!`) change; give migration notes.
+- rind's HKDF extract and expand return `Result`, which fails only in rind-fips, a feature this crate doesn't enable. Agent recommendation: `expect()` that error, and make `TokenKey::new` and `ResetKey::new` infallible.
 - The installed process provider still wins over rind.
 
 ## Closes

@@ -15,6 +15,7 @@ Settled in the 2026-12-04 import interview:
 - @moq/qmux: `getStats()` returns what the session knows, at least the spec's required `datagrams: {}`.
 - `reliability` is `"pending"` until ready, then `"supports-unreliable"` when datagrams are available, else `"reliable-only"`.
 - Declare local types for the reliability mode and stats rather than the DOM names, which TypeScript 7.0 lacks.
+- Bump the packages' `typescript` devDependency to 7.1 (stable if released, else the RC), so CI type-checks the new members, and confirm 7.0.2 still passes once in the PR.
 
 ## Required
 
