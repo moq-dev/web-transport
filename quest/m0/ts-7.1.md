@@ -17,10 +17,6 @@ Settled in the 2026-12-04 import interview:
 - Declare local types for the reliability mode and stats rather than the DOM names, which TypeScript 7.0 lacks.
 - Bump the packages' `typescript` devDependency to 7.1 (stable if released, else the RC), so CI type-checks the new members, and confirm 7.0.2 still passes once in the PR.
 
-## Required
-
-- [Build web-transport-quinn on rind 0.5](/quest/m0/rind-0.5.md) - web-transport-node builds web-transport-quinn, which doesn't compile until then
-
 ## Closes
 
 - [#609](https://github.com/moq-dev/web-transport/issues/609) - Session implements TypeScript 7.1's WebTransport
