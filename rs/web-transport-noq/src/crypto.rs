@@ -1,7 +1,7 @@
 //! Rind TLS and endpoint keys for Noq, with installed rustls provider precedence.
 //!
-//! Pass [`endpoint_config`] to `noq::Endpoint::new`, and use [`server_config`]
-//! instead of `noq::ServerConfig::with_crypto`.
+//! Pass [`crate::crypto::endpoint_config`] to `noq::Endpoint::new`, and use
+//! [`crate::crypto::server_config`] instead of `noq::ServerConfig::with_crypto`.
 
 use std::sync::Arc;
 
