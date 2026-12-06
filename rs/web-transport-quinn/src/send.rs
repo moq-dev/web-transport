@@ -216,11 +216,10 @@ impl web_transport_trait::SendStream for SendStream {
     }
 
     async fn closed(&mut self) -> Result<(), Self::Error> {
-        // NOTE: This used to require &mut in an older version of Quinn.
-        match self.stopped().await? {
-            Some(code) => Err(WriteError::Stopped(code)),
-            None => Ok(()),
-        }
+        // `stopped()` reads a stop code outside the WebTransport range as None, the same
+        // as a clean finish; `poll_closed` reports it as `InvalidStopped` instead.
+        std::future::poll_fn(|cx| web_transport_trait::poll::SendStream::poll_closed(self, cx))
+            .await
     }
 }
 

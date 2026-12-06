@@ -177,9 +177,15 @@ impl web_transport_trait::SendStream for SendStream {
     }
 
     async fn closed(&mut self) -> Result<(), Self::Error> {
-        match self.stopped().await? {
-            Some(code) => Err(WriteError::Stopped(code)),
-            None => Ok(()),
+        // Not `stopped()`, which reads a stop code outside the WebTransport range as
+        // None, the same as a clean finish.
+        match self.stream.stopped().await {
+            Ok(Some(code)) => Err(self.map_error(endpoint::WriteError::Stopped(code))),
+            Ok(None) => Ok(()),
+            Err(endpoint::StoppedError::ConnectionLost(e)) => {
+                Err(self.map_error(endpoint::WriteError::ConnectionLost(e)))
+            }
+            Err(endpoint::StoppedError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
         }
     }
 }

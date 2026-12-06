@@ -417,3 +417,29 @@ async fn raw_session_stream_codes_are_not_mapped() -> Result<()> {
     })
     .await?
 }
+
+/// A stop code no session can decode fails the trait's `closed()`, rather than reading
+/// as a clean finish.
+#[tokio::test]
+async fn undecodable_stop_code_fails_closed() -> Result<()> {
+    let (client_conn, plain) = connect_raw().await?;
+    let session = Session::raw(client_conn);
+    let code = quinn::VarInt::from_u64(u32::MAX as u64 + 1)?;
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut send = session.open_uni().await?;
+        send.write_all(b"x").await?;
+        let mut recv = plain.accept_uni().await?;
+        recv.read_exact(&mut [0u8; 1]).await?;
+        recv.stop(code)?;
+        let err = web_transport_trait::SendStream::closed(&mut send)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, web_transport_quinn::WriteError::InvalidStopped(c) if c == code),
+            "{err:?}"
+        );
+        anyhow::Ok(())
+    })
+    .await?
+}
