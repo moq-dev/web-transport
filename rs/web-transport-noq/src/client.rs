@@ -22,6 +22,7 @@ pub enum CongestionControl {
     /// Optimize for low latency (typically BBR).
     LowLatency,
 }
+
 /// Construct a WebTransport [Client] using sane defaults.
 ///
 /// This is optional; advanced users may use [Client::new] directly.
@@ -31,6 +32,7 @@ pub struct ClientBuilder {
     congestion_controller:
         Option<Arc<dyn noq::congestion::ControllerFactory + Send + Sync + 'static>>,
 }
+
 impl ClientBuilder {
     /// Create a Client builder, which can be used to establish multiple [Session]s.
     pub fn new() -> Self {
@@ -155,11 +157,13 @@ impl ClientBuilder {
         Ok(Client::from_config(client_config))
     }
 }
+
 impl Default for ClientBuilder {
     fn default() -> Self {
         Self::new()
     }
 }
+
 /// Builder for dangerous TLS configuration options.
 ///
 /// This builder provides access to potentially insecure TLS configurations.
@@ -168,6 +172,7 @@ impl Default for ClientBuilder {
 pub struct DangerousClientBuilder {
     inner: ClientBuilder,
 }
+
 impl DangerousClientBuilder {
     /// Disable certificate verification entirely.
     ///
@@ -254,6 +259,7 @@ impl Client {
         Session::connect(conn, request).await
     }
 }
+
 impl Client {
     /// Create a client that lazily binds one socket for each server address family.
     ///
@@ -332,11 +338,13 @@ impl Binding {
         Ok(endpoint.connect_with(config, remote, host)?)
     }
 }
+
 #[derive(Debug)]
 struct ClientRuntime {
     inner: Arc<dyn noq::Runtime>,
     tokio: Option<tokio::runtime::Handle>,
 }
+
 impl ClientRuntime {
     fn current() -> Option<Self> {
         Some(Self {
@@ -351,6 +359,7 @@ impl ClientRuntime {
         bind_endpoint(remote, self.inner.clone())
     }
 }
+
 fn bind_endpoint(
     remote: SocketAddr,
     runtime: Arc<dyn noq::Runtime>,
@@ -364,6 +373,7 @@ fn bind_endpoint(
     let socket = bind_socket(bind).map_err(io)?;
     noq::Endpoint::new(crypto::endpoint_config()?, None, socket, runtime).map_err(io)
 }
+
 fn bind_socket(bind: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
     let socket = socket2::Socket::new(
         socket2::Domain::for_address(bind),

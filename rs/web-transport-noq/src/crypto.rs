@@ -78,7 +78,10 @@ mod tests {
         const CHILD: &str = "WEB_TRANSPORT_NOQ_PROVIDER_TEST_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "crypto::tests::installed_provider_wins_and_needs_initial_suite"])
+                .args([
+                    "--exact",
+                    "crypto::tests::installed_provider_wins_and_needs_initial_suite",
+                ])
                 .env(CHILD, "1")
                 .output()
                 .unwrap();
@@ -99,7 +102,9 @@ mod tests {
             crate::ClientBuilder::new()
                 .dangerous()
                 .with_no_certificate_verification(),
-            Err(crate::ClientError::Crypto(ConfigError::NoInitialCipherSuite))
+            Err(crate::ClientError::Crypto(
+                ConfigError::NoInitialCipherSuite
+            ))
         ));
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
@@ -107,7 +112,9 @@ mod tests {
             crate::ServerBuilder::new()
                 .with_addr((std::net::Ipv4Addr::LOCALHOST, 0).into())
                 .with_certificate(vec![cert.cert.der().clone()], key.into()),
-            Err(crate::ServerError::Crypto(ConfigError::NoInitialCipherSuite))
+            Err(crate::ServerError::Crypto(
+                ConfigError::NoInitialCipherSuite
+            ))
         ));
     }
 }
