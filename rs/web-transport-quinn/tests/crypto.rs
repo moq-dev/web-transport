@@ -189,7 +189,7 @@ fn configs(
 ) -> (rustls::ClientConfig, quinn::ServerConfig) {
     let certified = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der()).into();
-    let mut ours = rind_rustls::default_provider().unwrap();
+    let mut ours = rind_rustls::default_provider();
     let mut upstream = rustls::crypto::aws_lc_rs::default_provider();
     for provider in [&mut ours, &mut upstream] {
         provider.cipher_suites.sort_by_key(|s| s.suite() != suite);

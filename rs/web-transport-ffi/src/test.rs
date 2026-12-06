@@ -206,7 +206,7 @@ async fn cancelled_stream_opens_release_the_final_owner() {
     let (chain, key) = self_signed_cert();
     let cert = rustls::pki_types::CertificateDer::from(chain[0].clone());
     let key = rustls::pki_types::PrivateKeyDer::try_from(key).unwrap();
-    let provider = crypto::default_provider().unwrap();
+    let provider = crypto::default_provider();
     let endpoint = |server_config| {
         quinn::Endpoint::new(
             crypto::endpoint_config().unwrap(),

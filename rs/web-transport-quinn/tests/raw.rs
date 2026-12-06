@@ -34,7 +34,7 @@ fn self_signed() -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>)> {
 /// Bind a server endpoint and a client endpoint, both offering only `RAW_ALPN`.
 fn endpoints() -> Result<(quinn::Endpoint, quinn::Endpoint, SocketAddr)> {
     let (cert, key) = self_signed()?;
-    let provider = web_transport_quinn::crypto::default_provider()?;
+    let provider = web_transport_quinn::crypto::default_provider();
 
     let mut server_crypto = rustls::ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])?
