@@ -451,10 +451,6 @@ impl Server {
             .map(|(a, vs)| (a.as_str(), vs.as_slice()));
         let supported = alpn::build(entries, self.require_protocol)?;
 
-        #[expect(
-            clippy::result_large_err,
-            reason = "tungstenite's handshake callback fixes the error type"
-        )]
         let callback = move |req: &server::Request,
                              mut response: server::Response|
               -> Result<server::Response, server::ErrorResponse> {
@@ -591,10 +587,6 @@ mod record_size_tests {
             }
             let accept = async {
                 let (socket, _) = listener.accept().await.unwrap();
-                #[expect(
-                    clippy::result_large_err,
-                    reason = "tungstenite's handshake callback fixes the error type"
-                )]
                 let callback =
                     |_: &tungstenite::handshake::server::Request,
                      mut response: tungstenite::handshake::server::Response| {
@@ -884,7 +876,6 @@ mod tests {
             let url = format!("ws://{}", listener.local_addr().unwrap());
             let server = async {
                 let (socket, _) = listener.accept().await.unwrap();
-                #[expect(clippy::result_large_err, reason = "tungstenite's handshake callback fixes the error type")]
                 let callback =
                     move |request: &tungstenite::handshake::server::Request,
                      mut response: tungstenite::handshake::server::Response| {
