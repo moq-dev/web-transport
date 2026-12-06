@@ -2,7 +2,7 @@
 
 ## Goal
 
-In Rust and JS, a qmux session that only sends stays open against a live peer that sends nothing back and no keep-alives of its own, such as TrevRPC's Go, Erlang, and JS implementations. A peer that vanishes while our writes still land in the kernel's buffer still times out.
+In Rust and JS, a qmux session that only sends stays open against a live peer that sends no data or keep-alives of its own but answers QX_PING. A peer that answers nothing, including one that vanishes while our writes still land in the kernel's buffer, still times out.
 
 ## Plan
 
@@ -16,7 +16,7 @@ Settled in the 2026-12-04 import interview, after checking moq-dev/moq's qmux:
 - As today, a session idle in both directions stays open while the peer answers pings.
 - Not in scope: moq's `stale` flag.
 
-Liveness is proven by any record from the peer, including its QX_PING response, which draft-02 requires every peer to send. Turn the issue's reproduction into a test in each language, with the otherwise silent peer answering QX_PING, as TrevRPC's implementations do. The issue's peer, which answers nothing, can't be told apart from a vanished one and should still time out. Keep the existing vanished-peer tests, such as js's "a silent peer idle-closes even while our own writes land".
+Liveness is proven by any record from the peer, including its QX_PING response. Draft-02 §4.3 defines the response but doesn't require sending one; [quicwg/qmux#77](https://github.com/quicwg/qmux/issues/77) proposes a MUST. The issue's reporter maintains TrevRPC's Go, Erlang, and JS implementations, which send no keep-alives by default, and their own probe assumed peers answer QX_PING. Their source isn't public, so ask on [#565](https://github.com/moq-dev/web-transport/issues/565) whether they answer it, and say in the PR that the fix covers them only if they do. Turn the issue's reproduction into a test in each language, with the otherwise silent peer answering QX_PING. The issue's peer, which answers nothing, can't be told apart from a vanished one and should still time out. Keep the existing vanished-peer tests, such as js's "a silent peer idle-closes even while our own writes land".
 
 ## Closes
 

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Our Rust servers accept the draft 15/16 handshake that webtransport-go's client sends, and our Rust clients use it with servers that advertise it. Browsers and peers using today's handshake keep working. A webtransport-go client also requires the server's QUIC `reset_stream_at` transport parameter, which none of quinn, noq, or quiche implements ([quinn-rs/quinn#2676](https://github.com/quinn-rs/quinn/issues/2676)). The maintainer dropped that work on 2026-12-04, so Go clients against Rust servers stay unsupported. Non-goals: WebTransport flow-control capsules, draft 17's codepoint (`0x20b8933b`, with no known peer), and more than one session per connection.
+Our Rust servers accept the draft 15/16 handshake that webtransport-go's client sends, and our Rust clients use it with servers that advertise it and don't require the client's `reset_stream_at` transport parameter, such as webtransport-go's. Browsers and peers using today's handshake keep working. Draft 16 §3.1 has both endpoints send an empty QUIC `reset_stream_at` transport parameter, which none of quinn, noq, or quiche implements ([quinn-rs/quinn#2676](https://github.com/quinn-rs/quinn/issues/2676)). The maintainer dropped that work on 2026-12-04, so Go clients against Rust servers, and Rust clients against servers that enforce the client's parameter, stay unsupported. Non-goals: WebTransport flow-control capsules, draft 17's codepoint (`0x20b8933b`, with no known peer), and more than one session per connection.
 
 ## Plan
 
