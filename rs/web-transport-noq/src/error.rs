@@ -10,6 +10,10 @@ pub enum ClientError {
     #[error("failed to bind client endpoint: {0}")]
     IoError(Arc<std::io::Error>),
 
+    /// Constructing QUIC cryptography failed.
+    #[error(transparent)]
+    Crypto(#[from] crate::crypto::ConfigError),
+
     #[error("unexpected end of stream")]
     UnexpectedEnd,
 
@@ -34,7 +38,6 @@ pub enum ClientError {
     #[error("invalid DNS name: {0}")]
     InvalidDnsName(String),
 
-    #[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
     #[error("rustls error: {0}")]
     Rustls(#[from] rustls::Error),
 }
@@ -227,6 +230,10 @@ impl From<noq::ClosedStream> for ClosedStream {
 /// An error returned when receiving a new WebTransport session.
 #[derive(Error, Debug, Clone)]
 pub enum ServerError {
+    /// Constructing QUIC cryptography failed.
+    #[error(transparent)]
+    Crypto(#[from] crate::crypto::ConfigError),
+
     #[error("unexpected end of stream")]
     UnexpectedEnd,
 
@@ -248,7 +255,6 @@ pub enum ServerError {
     #[error("io error: {0}")]
     IoError(Arc<std::io::Error>),
 
-    #[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
     #[error("rustls error: {0}")]
     Rustls(#[from] rustls::Error),
 }

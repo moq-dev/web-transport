@@ -55,11 +55,16 @@ async fn main() -> anyhow::Result<()> {
     config.alpn_protocols = vec![web_transport_noq::ALPN.as_bytes().to_vec()]; // this one is important
 
     let config: noq::crypto::rustls::QuicServerConfig = config.try_into()?;
-    let config = noq::ServerConfig::with_crypto(Arc::new(config));
+    let config = web_transport_noq::crypto::server_config(Arc::new(config))?;
 
     tracing::info!(addr = %args.addr, "listening");
 
-    let server = noq::Endpoint::server(config, args.addr)?;
+    let server = noq::Endpoint::new(
+        web_transport_noq::crypto::endpoint_config()?,
+        Some(config),
+        bind(args.addr)?,
+        Arc::new(noq::TokioRuntime),
+    )?;
 
     // Accept new connections.
     while let Some(conn) = server.accept().await {
@@ -126,4 +131,19 @@ async fn run_session(session: Session) -> anyhow::Result<()> {
 
         tracing::info!("echo successful");
     }
+}
+
+/// Binds a UDP socket that also accepts IPv4 when `addr` is IPv6, as Noq's
+/// `Endpoint::client` and `Endpoint::server` do.
+fn bind(addr: std::net::SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+    let socket = socket2::Socket::new(
+        socket2::Domain::for_address(addr),
+        socket2::Type::DGRAM,
+        Some(socket2::Protocol::UDP),
+    )?;
+    if addr.is_ipv6() {
+        socket.set_only_v6(false)?;
+    }
+    socket.bind(&addr.into())?;
+    Ok(socket.into())
 }
