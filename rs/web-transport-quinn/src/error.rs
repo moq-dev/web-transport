@@ -11,10 +11,6 @@ pub enum ClientError {
     #[error("failed to bind client endpoint: {0}")]
     IoError(Arc<std::io::Error>),
 
-    /// A CPU feature required by rind is unavailable.
-    #[error(transparent)]
-    UnsupportedCpu(#[from] crate::crypto::UnsupportedCpu),
-
     /// Constructing QUIC cryptography failed.
     #[error(transparent)]
     Crypto(#[from] crate::crypto::ConfigError),
@@ -305,10 +301,6 @@ impl From<quinn::ClosedStream> for ClosedStream {
 /// An error returned when receiving a new WebTransport session.
 #[derive(Error, Debug, Clone)]
 pub enum ServerError {
-    /// A CPU feature required by rind is unavailable.
-    #[error(transparent)]
-    UnsupportedCpu(#[from] crate::crypto::UnsupportedCpu),
-
     /// Constructing QUIC cryptography failed.
     #[error(transparent)]
     Crypto(#[from] crate::crypto::ConfigError),
