@@ -1,16 +1,13 @@
 use noq::crypto::{CryptoError, HandshakeTokenKey, HmacKey};
 use rind::{aead, hkdf, hmac};
 
-use super::{check_cpu, UnsupportedCpu};
-
 /// A rind HMAC-SHA256 key for Noq stateless resets.
 pub struct ResetKey(hmac::Key);
 
 impl ResetKey {
     /// Uses a persistent secret to reproduce reset tokens across endpoint restarts.
-    pub fn new(secret: &[u8]) -> Result<Self, UnsupportedCpu> {
-        check_cpu()?;
-        Ok(Self(hmac::Key::new(&hmac::HMAC_SHA256, secret)))
+    pub fn new(secret: &[u8]) -> Self {
+        Self(hmac::Key::new(&hmac::HMAC_SHA256, secret))
     }
 }
 
@@ -33,18 +30,18 @@ pub struct TokenKey(hkdf::Prk);
 
 impl TokenKey {
     /// Derives a token key from a secret with at least 32 bytes of entropy.
-    pub fn new(secret: &[u8]) -> Result<Self, UnsupportedCpu> {
-        check_cpu()?;
-        Ok(Self(
-            hkdf::Salt::new(&hkdf::HKDF_SHA256, &[]).extract(secret),
-        ))
+    pub fn new(secret: &[u8]) -> Self {
+        // rind documents extract as infallible; only rind-fips refuses an empty salt.
+        let prk = hkdf::Salt::new(&hkdf::HKDF_SHA256, &[]).extract(secret);
+        Self(prk.expect("rind's HKDF-Extract never fails"))
     }
 
     fn aead(&self, token_nonce: u128) -> aead::Key {
-        aead::Key::from(
-            self.0
-                .expand(&[&token_nonce.to_le_bytes()], &aead::AES_256_GCM),
-        )
+        // rind documents expand as infallible for a key this short.
+        let nonce = token_nonce.to_le_bytes();
+        let info = [&nonce[..]];
+        let okm = self.0.expand(&info, &aead::AES_256_GCM);
+        aead::Key::from(okm.expect("rind's HKDF-Expand never fails"))
     }
 }
 

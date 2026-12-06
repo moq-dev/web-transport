@@ -4,6 +4,8 @@ A [WebTransport](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport_A
 
 QMux brings QUIC's multiplexed streams and flow control to reliable, ordered byte-stream transports like WebSockets. This allows WebTransport applications to seamlessly fall back when QUIC/UDP is blocked by network middleboxes.
 
+See the [package and backend selection guide](https://github.com/moq-dev/web-transport/blob/main/PACKAGE-SELECTION.md) for alternatives and integration boundaries.
+
 ## Install
 
 ```bash
@@ -118,6 +120,15 @@ install()
 // Now use the standard WebTransport API
 const transport = new WebTransport("https://example.com/endpoint")
 ```
+
+## Stream control validation
+
+MAX_STREAM_DATA and STOP_SENDING close the session when they name a receive-only
+stream or a locally initiated stream that has not been allocated. Late controls
+for previously opened and closed streams are ignored. These checks follow
+[RFC 9000 §19.5](https://www.rfc-editor.org/rfc/rfc9000.html#section-19.5) and
+[§19.10](https://www.rfc-editor.org/rfc/rfc9000.html#section-19.10); detected
+violations use the existing CONNECTION_CLOSE code 1002.
 
 ## License
 

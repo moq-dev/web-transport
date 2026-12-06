@@ -16,6 +16,11 @@ on:
   pull_request:
     paths:
       - "rs/web-transport-ffi/**"
+      - "rs/web-transport-quinn/**"
+      - "rs/web-transport-proto/**"
+      - "rs/web-transport-trait/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "py/web-transport/**"
       - ".github/workflows/release-py.yml"
       - ".github/scripts/release.sh"
@@ -90,8 +95,7 @@ jobs:
             os: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-latest
-            # Use manylinux_2_28 for aarch64-linux to get a newer GCC.
-            # manylinux2014 ships GCC 4.8.5 which can't compile aws-lc-sys.
+            # Keep the aarch64 Linux wheel's existing glibc 2.28 baseline.
             manylinux: 2_28
             # The cross image sets TARGET_CC/CXX which leaks into host builds.
             before-script-linux: "unset TARGET_CC TARGET_CXX"
@@ -107,7 +111,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
 

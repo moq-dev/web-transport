@@ -28,6 +28,9 @@ use crate::shared::SharedRecv;
 /// applying backpressure to the whole session.
 const DATAGRAM_RECV_BUFFER: usize = 1024;
 
+/// Maximum peer-initiated streams awaiting application acceptance per direction.
+const ACCEPT_QUEUE_CAPACITY: usize = 1024;
+
 /// How many outbound datagrams to buffer before dropping. The writer pulls from
 /// this lane; when it stalls on transport backpressure it stops pulling, the lane
 /// fills, and `send_datagram` drops on a full lane. Kept small so shedding tracks
@@ -72,7 +75,8 @@ impl PingResponse {
 
 /// Shared, lock-guarded per-stream backend state. The reader task inserts/looks
 /// up entries as inbound frames arrive; the writer task retires an entry when it
-/// emits that stream's terminal frame (FIN/RESET/STOP_SENDING). Guarded by a
+/// emits that stream's terminal frame (FIN/RESET, or STOP_SENDING on the legacy
+/// binding). Guarded by a
 /// plain `std::sync::Mutex` — never held across an `.await` — so both tasks share
 /// it without message passing, the way a QUIC endpoint shares connection state.
 #[derive(Default)]
@@ -186,7 +190,26 @@ impl Drop for SessionGuard {
     }
 }
 
+/// Releases the transport stats even if the reader task is cancelled or unwinds.
+struct SocketStatsGuard(Arc<Mutex<Option<crate::SharedSocketStats>>>);
+
+impl Drop for SocketStatsGuard {
+    fn drop(&mut self) {
+        // A custom stats provider may have panicked during a read. Its poisoned
+        // lock must not prevent descriptor release or the rest of teardown.
+        let stats = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        drop(stats);
+    }
+}
+
 /// A multiplexed session over a reliable transport.
+///
+/// Closing signals the terminal reason immediately; `closed()` does not wait for
+/// asynchronous transport cleanup to finish.
 #[derive(Clone)]
 pub struct Session {
     is_server: bool,
@@ -260,8 +283,9 @@ pub struct Session {
 
     // The transport's own view of the connection, when it has one. Preferred over
     // `rtt`: the kernel's estimate needs no round trip of ours, so it is available
-    // from the first moment rather than one probe interval in.
-    socket_stats: Option<crate::SharedSocketStats>,
+    // from the first moment rather than one probe interval in. Shared with terminal
+    // cleanup so retained Session clones cannot keep the socket descriptor alive.
+    socket_stats: Arc<Mutex<Option<crate::SharedSocketStats>>>,
 
     // Closes the connection when the last `Session` clone drops. Never read.
     _guard: Arc<SessionGuard>,
@@ -760,7 +784,10 @@ impl<W: Writer> WriterState<W> {
                     .remove_send(&stream.id)
                     .map(|send| send.inbound_signal);
             }
-            Frame::StopSending(stop) => {
+            // QMux keeps a stopped stream until its final size is known (see
+            // `RecvState`). The legacy binding has no flow control to return and
+            // no promise of a RESET_STREAM, so it retires the stream here.
+            Frame::StopSending(stop) if !self.version.is_qmux() => {
                 self.streams.lock().unwrap().remove_recv(&stop.id);
             }
             _ => {}
@@ -1476,6 +1503,25 @@ impl<R: Reader> SessionState<R> {
         }
     }
 
+    // RFC 9000 §19.5/§19.10 forbid send controls for receive-only streams
+    // and local IDs we have not allocated. Retired IDs remain valid.
+    fn validate_send_id(&self, id: StreamId) -> Result<(), Error> {
+        if !id.can_send(self.is_server) {
+            return Err(Error::InvalidStreamId);
+        }
+        if id.server_initiated() == self.is_server {
+            // Read before taking the streams lock, preserving the lock order.
+            let next = match id.dir() {
+                StreamDir::Bi => self.open_bi_credit.used(),
+                StreamDir::Uni => self.open_uni_credit.used(),
+            };
+            if id.index() >= next {
+                return Err(Error::InvalidStreamId);
+            }
+        }
+        Ok(())
+    }
+
     async fn recv_frame(&mut self, frame: Frame) -> Result<(), Error> {
         // Draft-02: QX_TRANSPORT_PARAMETERS MUST be the first frame, and only the
         // first. A non-params frame before params, or a second params frame, is a
@@ -1500,10 +1546,10 @@ impl<R: Reader> SessionState<R> {
                 let data_len = stream.data.len() as u64;
 
                 // Fast path: an existing stream. Look it up once and deliver under
-                // that lock (never held across an await). The writer task removes
-                // the entry concurrently when a dropped `RecvStream` queues
-                // STOP_SENDING, so a separate existence check can go stale and
-                // resurrect the stream below.
+                // that lock (never held across an await). On the legacy binding the
+                // writer task removes the entry concurrently when a dropped
+                // `RecvStream` queues STOP_SENDING, so a separate existence check
+                // can go stale and resurrect the stream below.
                 {
                     let mut streams = self.streams.lock().unwrap();
                     if let Some(recv) = streams.recv.get_mut(&stream.id) {
@@ -1523,7 +1569,12 @@ impl<R: Reader> SessionState<R> {
                         }
                         let id = stream.id;
                         let fin = stream.fin;
-                        recv.inbound_data.send(stream).ok();
+                        // The frontend stopped: nothing will read this, so credit
+                        // it back now.
+                        if !recv.deliver(stream) && self.config.version.is_qmux() && data_len > 0 {
+                            self.conn_recv_credit
+                                .consume(data_len, &self.control, Frame::MaxData);
+                        }
                         if fin {
                             streams.remove_recv(&id);
                         }
@@ -1544,14 +1595,16 @@ impl<R: Reader> SessionState<R> {
                     return Ok(());
                 }
 
+                // A frame on one of our own (already-retired) streams: ignore it
+                // like a retired peer stream, without charging connection credit
+                // that nothing would return.
+                if self.is_server == stream.id.server_initiated() {
+                    return Ok(());
+                }
+
                 // Connection-level flow control.
                 if data_len > 0 && !self.conn_recv_credit.receive(data_len) {
                     return Err(Error::FlowControlError);
-                }
-
-                // A frame on one of our own (already-retired) streams: ignore it.
-                if self.is_server == stream.id.server_initiated() {
-                    return Ok(());
                 }
 
                 // New peer-initiated stream. Enforce the stream-count limit — per
@@ -1596,20 +1649,25 @@ impl<R: Reader> SessionState<R> {
                     return Err(Error::FlowControlError);
                 }
 
+                let slot = self.config.version.is_qmux().then(|| {
+                    Arc::new(StreamSlot {
+                        credit: match stream.id.dir() {
+                            StreamDir::Bi => self.recv_bi_credit.clone(),
+                            StreamDir::Uni => self.recv_uni_credit.clone(),
+                        },
+                        control: self.control.clone(),
+                        dir: stream.id.dir(),
+                    })
+                });
+
+                let unread = Unread::default();
                 let recv_backend = RecvState {
                     inbound_data: tx,
                     inbound_reset: tx2,
                     recv_credit: recv_credit.clone(),
                     recv_offset: data_len,
-                };
-
-                let recv_streams_credit = if self.config.version.is_qmux() {
-                    Some(match stream.id.dir() {
-                        StreamDir::Bi => self.recv_bi_credit.clone(),
-                        StreamDir::Uni => self.recv_uni_credit.clone(),
-                    })
-                } else {
-                    None
+                    unread: unread.clone(),
+                    _slot: slot.clone(),
                 };
 
                 let recv_frontend = RecvStream {
@@ -1623,7 +1681,8 @@ impl<R: Reader> SessionState<R> {
                     recv_credit,
                     conn_recv_credit: self.conn_recv_credit.clone(),
                     version: self.config.version,
-                    recv_streams_credit,
+                    unread,
+                    _slot: slot,
                 };
 
                 match stream.id.dir() {
@@ -1689,8 +1748,15 @@ impl<R: Reader> SessionState<R> {
                 let fin = stream.fin;
                 // The first empty non-FIN frame still opens the stream, but does
                 // not need to reach the application-facing receive queue.
-                if data_len > 0 || fin {
-                    recv_backend.inbound_data.send(stream).ok();
+                // The application may already have dropped the stream; credit
+                // the data back as the fast path does.
+                if (data_len > 0 || fin)
+                    && !recv_backend.deliver(stream)
+                    && self.config.version.is_qmux()
+                    && data_len > 0
+                {
+                    self.conn_recv_credit
+                        .consume(data_len, &self.control, Frame::MaxData);
                 }
 
                 if !fin {
@@ -1715,9 +1781,9 @@ impl<R: Reader> SessionState<R> {
                 let reset_id = reset.id;
                 let peer_initiated = reset_id.server_initiated() != self.is_server;
 
-                // Take the entry in one lookup. The writer task removes it
-                // concurrently when a dropped `RecvStream` queues STOP_SENDING, so a
-                // separate existence check can go stale before the entry is used.
+                // Take the entry in one lookup. On the legacy binding the writer task
+                // removes it concurrently when a dropped `RecvStream` queues
+                // STOP_SENDING, so a separate existence check can go stale.
                 let live = self.streams.lock().unwrap().remove_recv(&reset_id);
 
                 if !self.config.version.is_qmux() {
@@ -1808,9 +1874,7 @@ impl<R: Reader> SessionState<R> {
                 }
             }
             Frame::StopSending(stop) => {
-                if !stop.id.can_send(self.is_server) {
-                    return Err(Error::InvalidStreamId);
-                }
+                self.validate_send_id(stop.id)?;
 
                 if let Some(send) = self.streams.lock().unwrap().send.get(&stop.id) {
                     send.inbound_signal.send(SendSignal::Stopped(stop)).ok();
@@ -1844,11 +1908,7 @@ impl<R: Reader> SessionState<R> {
                 self.conn_send_credit.increase_max(max);
             }
             Frame::MaxStreamData { id, max } => {
-                // RFC 9000 §19.10: MAX_STREAM_DATA for a receive-only stream is a
-                // STREAM_STATE_ERROR.
-                if !id.can_send(self.is_server) {
-                    return Err(Error::InvalidStreamId);
-                }
+                self.validate_send_id(id)?;
                 if let Some(send) = self.streams.lock().unwrap().send.get(&id) {
                     if let Some(credit) = &send.stream_credit {
                         credit.increase_max(max);
@@ -2107,32 +2167,12 @@ impl Session {
             return Ok(());
         }
 
-        let wait = async { established.wait_for(|&done| done).await.is_ok() };
-        let timeout = self.config.handshake_timeout;
-        // A zero timeout disables the bound (wait indefinitely).
-        let outcome = if timeout.is_zero() {
-            Some(wait.await)
+        if established.wait_for(|&done| done).await.is_ok() {
+            Ok(())
         } else {
-            tokio::time::timeout(timeout, wait).await.ok()
-        };
-
-        match outcome {
-            // Established.
-            Some(true) => Ok(()),
-            // The backend task ended before establishing — surface the close reason.
-            Some(false) => Err(self.close_reason().await),
-            // Timed out waiting for the peer's parameters: abort the half-open
-            // handshake, notifying the peer, and fail rather than hang.
-            // If the session closed first, report that reason instead.
-            None => {
-                // Abnormal: a CONNECTION_CLOSE (0x1c) so the peer's session rejects
-                // rather than seeing a graceful close.
-                let frame = ConnectionClose {
-                    code: VarInt::from(0u32),
-                    reason: "handshake timeout".to_string(),
-                };
-                Err(self.close_with(frame.into(), Error::HandshakeTimeout))
-            }
+            // The backend enforces the handshake deadline and records its error
+            // before dropping the establishment sender.
+            Err(self.close_reason().await)
         }
     }
 
@@ -2145,8 +2185,8 @@ impl Session {
         let version = config.version;
         let our_params = config.to_transport_params();
 
-        let (accept_bi_tx, accept_bi_rx) = mpsc::channel(1024);
-        let (accept_uni_tx, accept_uni_rx) = mpsc::channel(1024);
+        let (accept_bi_tx, accept_bi_rx) = mpsc::channel(ACCEPT_QUEUE_CAPACITY);
+        let (accept_uni_tx, accept_uni_rx) = mpsc::channel(ACCEPT_QUEUE_CAPACITY);
 
         let outbound = PriorityQueue::new(8);
         // Control lane (lossless): RESET/STOP/CLOSE, window updates, ping requests,
@@ -2203,8 +2243,8 @@ impl Session {
         // the wire, pulling the outbound queues in priority order and sharing the
         // stream maps + scalars above with the reader (no message-passing handoff).
         // Read before the split: the halves go to separate tasks, and the stats
-        // source belongs to neither.
-        let socket_stats = transport.socket_stats();
+        // source is released by terminal cleanup, independently of Session clones.
+        let socket_stats = Arc::new(Mutex::new(transport.socket_stats()));
         let (writer_half, reader_half) = transport.split();
         let mut writer = WriterState {
             writer: writer_half,
@@ -2323,8 +2363,52 @@ impl Session {
             tokio::spawn(timer.run());
         }
 
+        let handshake_deadline = if version.is_qmux() && !config.handshake_timeout.is_zero() {
+            // A deadline beyond the clock's range cannot expire.
+            base.checked_add(config.handshake_timeout)
+        } else {
+            None
+        };
+        let mut established = established_rx.clone();
+        let teardown_socket_stats = SocketStatsGuard(socket_stats.clone());
         tokio::spawn(async move {
-            let err = backend.run().await.err().unwrap_or(Error::Closed);
+            let mut closed = backend.closed.subscribe();
+            let handshake = async {
+                if let Some(deadline) = handshake_deadline {
+                    if tokio::time::timeout_at(deadline, established.wait_for(|&done| done))
+                        .await
+                        .is_err()
+                    {
+                        return Error::HandshakeTimeout;
+                    }
+                }
+                std::future::pending().await
+            };
+            let run = async {
+                let run = backend.run();
+                tokio::pin!(run);
+                // Release stats on closure even when the reader is parked on an
+                // accept queue. Keep polling the same future afterwards so streams
+                // and frames already received can still reach the application.
+                let result = tokio::select! {
+                    result = &mut run => Some(result),
+                    _ = async { closed.wait_for(|err| err.is_some()).await.ok(); } => None,
+                };
+                drop(teardown_socket_stats);
+                match result {
+                    Some(result) => result,
+                    None => run.await,
+                }
+            };
+            // The deadline starts at construction and remains pollable even if
+            // the reader is parked on application backpressure. Already-readable
+            // peer input wins over an expired deadline. Dropping `run` on
+            // timeout also drops the stats guard.
+            let err = tokio::select! {
+                biased;
+                result = run => result.err().unwrap_or(Error::Closed),
+                err = handshake => err,
+            };
             // If we tore down because of a protocol/transport violation *we*
             // detected, tell the peer with a CONNECTION_CLOSE (0x1c) so their
             // session rejects too, rather than seeing a bare drop. Enqueue on the
@@ -2352,9 +2436,9 @@ impl Session {
             backend.conn_recv_credit.close();
             backend.outbound.close();
             backend.streams.lock().unwrap().close();
-            // Recorded last, so a `closed()` waiter sees credits and streams closed.
-            // The reader often fails (EOF, WebSocket Close) right after an
-            // APPLICATION_CLOSE, so keep the reason recorded first.
+            // Publish the backend's reason after cleanup, preserving an earlier
+            // close signal such as APPLICATION_CLOSE rather than replacing it
+            // with the transport's subsequent EOF or WebSocket Close.
             note_closed(&backend.closed, err);
         });
 
@@ -2395,7 +2479,6 @@ impl generic::Session for Session {
     type Error = Error;
 
     fn stats(&self) -> impl generic::Stats {
-        let socket = self.socket_stats.as_ref();
         let streams = if self.config.version.is_qmux() {
             let state = self.streams.lock().unwrap();
             let closed = self.closed.borrow();
@@ -2419,6 +2502,17 @@ impl generic::Session for Session {
                     available: uni,
                 },
             })
+        } else {
+            None
+        };
+        // Hold the lock through the reads so teardown cannot drop the descriptor
+        // during a read, and a reader cannot retain it after cleanup completes.
+        let socket = self
+            .socket_stats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let socket = if self.closed.borrow().is_none() {
+            socket.as_ref()
         } else {
             None
         };
@@ -2548,11 +2642,14 @@ impl generic::Session for Session {
             u64::MAX
         };
         let recv_credit = Credit::new(recv_window);
+        let unread = Unread::default();
         let recv_backend = RecvState {
             inbound_data: tx,
             inbound_reset: tx2,
             recv_credit: recv_credit.clone(),
             recv_offset: 0,
+            unread: unread.clone(),
+            _slot: None,
         };
         let recv_frontend = RecvStream {
             id,
@@ -2565,7 +2662,8 @@ impl generic::Session for Session {
             recv_credit,
             conn_recv_credit: self.conn_recv_credit.clone(),
             version: self.config.version,
-            recv_streams_credit: None, // We initiated this stream, no stream count tracking
+            unread,
+            _slot: None, // We initiated this stream, so it holds no MAX_STREAMS slot.
         };
 
         // Register both backends before returning the frontends (see `open_uni`).
@@ -2955,11 +3053,96 @@ impl generic::SendStream for SendStream {
     }
 }
 
+/// Backend half of a receive stream, retired on FIN or RESET_STREAM. Under QMux it
+/// outlives a stopped or dropped [`RecvStream`] until then, so bytes the peer
+/// still sends up to the final size are credited back to the connection window
+/// (RFC 9000 §4.5). [`Unread`] tells the reader when to credit late data instead
+/// of queueing it.
 pub(crate) struct RecvState {
     inbound_data: mpsc::UnboundedSender<Stream>,
     inbound_reset: mpsc::UnboundedSender<ResetStream>,
     recv_credit: Credit,
     recv_offset: u64,
+    unread: Unread,
+    // Held until retired; see `StreamSlot`.
+    _slot: Option<Arc<StreamSlot>>,
+}
+
+impl RecvState {
+    /// Queue `stream` for the frontend. Returns false, queueing nothing, once the
+    /// frontend has stopped: its data is then the caller's to credit.
+    fn deliver(&self, stream: Stream) -> bool {
+        if !self.unread.add(stream.data.len() as u64) {
+            return false;
+        }
+        // A send racing the stop can still fail; `discard` credited it.
+        self.inbound_data.send(stream).ok();
+        true
+    }
+}
+
+/// Bytes the reader has queued for a [`RecvStream`] that it has not taken yet,
+/// plus whether it has stopped. Every queued byte is credited exactly once: by the
+/// frontend when it reads or discards it, or by the reader when it arrives after
+/// the stop.
+///
+/// Closing the channel cannot settle this on its own: a send that reserved its
+/// slot before `close` succeeds after a `try_recv` drain has already seen it empty.
+#[derive(Clone, Default)]
+struct Unread(Arc<AtomicU64>);
+
+impl Unread {
+    const STOPPED: u64 = 1 << 63;
+
+    /// Count `len` bytes about to be queued, unless the frontend stopped.
+    fn add(&self, len: u64) -> bool {
+        let mut queued = self.0.load(Ordering::Acquire);
+        while queued & Self::STOPPED == 0 {
+            match self.0.compare_exchange_weak(
+                queued,
+                queued + len,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => queued = actual,
+            }
+        }
+        false
+    }
+
+    /// Uncount `len` bytes the frontend took off the queue.
+    fn take(&self, len: u64) {
+        self.0.fetch_sub(len, Ordering::AcqRel);
+    }
+
+    /// Mark the frontend stopped, returning the bytes still queued the first time
+    /// and zero after.
+    fn stop(&self) -> u64 {
+        let queued = self.0.fetch_or(Self::STOPPED, Ordering::AcqRel);
+        if queued & Self::STOPPED == 0 {
+            queued
+        } else {
+            0
+        }
+    }
+}
+
+/// A peer-initiated QMux stream's MAX_STREAMS slot, shared by the backend entry
+/// and the [`RecvStream`]. Returned once both are gone: the application is done
+/// with the stream and its final size is known, so a peer that ignores
+/// STOP_SENDING cannot grow the retained entries past its stream limit.
+struct StreamSlot {
+    credit: Credit,
+    control: mpsc::UnboundedSender<Frame>,
+    dir: StreamDir,
+}
+
+impl Drop for StreamSlot {
+    fn drop(&mut self) {
+        self.credit
+            .consume(1, &self.control, max_streams_frame(self.dir));
+    }
 }
 
 /// The receive half of a multiplexed stream.
@@ -2987,9 +3170,10 @@ pub struct RecvStream {
     // Flow control: per-stream and connection-level recv credit
     recv_credit: Credit,
     conn_recv_credit: Credit,
+    unread: Unread,
 
-    // Stream count credit — consume(1) on drop triggers MAX_STREAMS
-    recv_streams_credit: Option<Credit>,
+    // Held until drop; see `StreamSlot`.
+    _slot: Option<Arc<StreamSlot>>,
 }
 
 impl RecvStream {
@@ -3002,12 +3186,13 @@ impl RecvStream {
         Error::StreamReset(code)
     }
 
-    /// Queue a received chunk for the application to read.
+    /// Move a chunk the reader queued into the buffer for the application to read.
     ///
     /// Empty chunks are dropped so the queue head is always readable; a STREAM
     /// frame can carry no payload (an empty FIN, for example), and its `fin` flag
     /// is tracked separately.
     fn recv_data(&mut self, data: Bytes) {
+        self.unread.take(data.len() as u64);
         if !data.is_empty() {
             self.buffer.push_back(data);
         }
@@ -3027,6 +3212,20 @@ impl RecvStream {
         self.report_consumed(to_read as u64);
 
         Some(data)
+    }
+
+    /// Stop accepting data and return every unread byte to the connection window.
+    /// Data the reader queues afterwards is its own to credit; see [`Unread`].
+    fn discard(&mut self) {
+        let buffered: u64 = self.buffer.drain(..).map(|chunk| chunk.len() as u64).sum();
+        let unread = buffered + self.unread.stop();
+        // Already counted in `unread`; drop the queue to free it now.
+        self.inbound_data.close();
+        while self.inbound_data.try_recv().is_ok() {}
+        if self.version.is_qmux() && unread > 0 {
+            self.conn_recv_credit
+                .consume(unread, &self.outbound_priority, Frame::MaxData);
+        }
     }
 
     /// Report consumed bytes to flow control, sending window updates as needed.
@@ -3051,11 +3250,7 @@ impl Drop for RecvStream {
         if !self.fin && self.closed.is_none() {
             generic::RecvStream::stop(self, 0);
         }
-
-        // Replenish stream count when this recv half is done
-        if let Some(credit) = &self.recv_streams_credit {
-            credit.consume(1, &self.outbound_priority, max_streams_frame(self.id.dir()));
-        }
+        self.discard();
     }
 }
 
@@ -3120,6 +3315,7 @@ impl generic::RecvStream for RecvStream {
 
         self.outbound_priority.send(frame.into()).ok();
         self.closed = Some(Error::StreamStop(code));
+        self.discard();
     }
 
     async fn closed(&mut self) -> Result<(), Self::Error> {
@@ -3614,18 +3810,21 @@ mod recv_open_tests {
     use web_transport_proto::VarInt;
 
     use super::{Reader, Session, Transport, Writer};
-    use crate::proto::{ApplicationClose, Frame, ResetStream, Stream};
+    use crate::proto::{ApplicationClose, Frame, Ping, ResetStream, Stream};
     use crate::{Config, Error, StreamDir, StreamId, Version};
 
-    /// A transport whose inbound frames are scripted through a channel; outbound
-    /// writes are discarded. Once the script is drained, `recv` parks forever so
-    /// the session's run loop keeps running (rather than seeing a closed
-    /// transport and tearing down).
+    /// A transport whose inbound frames are scripted through a channel and whose
+    /// outbound records are forwarded to another. Once the script is drained,
+    /// `recv` parks forever so the session's run loop keeps running (rather than
+    /// seeing a closed transport and tearing down).
     struct ScriptedTransport {
         incoming: mpsc::UnboundedReceiver<Bytes>,
+        outgoing: mpsc::UnboundedSender<Bytes>,
     }
 
-    struct ScriptedWriter;
+    struct ScriptedWriter {
+        outgoing: mpsc::UnboundedSender<Bytes>,
+    }
 
     struct ScriptedReader {
         incoming: mpsc::UnboundedReceiver<Bytes>,
@@ -3637,7 +3836,9 @@ mod recv_open_tests {
 
         fn split(self) -> (ScriptedWriter, ScriptedReader) {
             (
-                ScriptedWriter,
+                ScriptedWriter {
+                    outgoing: self.outgoing,
+                },
                 ScriptedReader {
                     incoming: self.incoming,
                 },
@@ -3646,7 +3847,9 @@ mod recv_open_tests {
     }
 
     impl Writer for ScriptedWriter {
-        async fn send(&mut self, _data: Bytes) -> Result<(), Error> {
+        async fn send(&mut self, data: Bytes) -> Result<(), Error> {
+            // Most tests ignore what the session writes.
+            self.outgoing.send(data).ok();
             Ok(())
         }
 
@@ -3664,16 +3867,75 @@ mod recv_open_tests {
         }
     }
 
-    /// A client session fed by a scripted transport, plus the sender for inbound
-    /// frames. QMux01, where the closed-stream tracking is active.
-    fn scripted_session_with_config(config: Config) -> (Session, mpsc::UnboundedSender<Bytes>) {
+    /// A client session fed by a scripted transport, the sender for inbound
+    /// frames, and the receiver of the records it writes.
+    fn scripted_peer(
+        config: Config,
+    ) -> (
+        Session,
+        mpsc::UnboundedSender<Bytes>,
+        mpsc::UnboundedReceiver<Bytes>,
+    ) {
         let (tx, rx) = mpsc::unbounded_channel();
-        let session = Session::new(ScriptedTransport { incoming: rx }, false, config);
+        let (out_tx, out_rx) = mpsc::unbounded_channel();
+        let transport = ScriptedTransport {
+            incoming: rx,
+            outgoing: out_tx,
+        };
+        (Session::new(transport, false, config), tx, out_rx)
+    }
+
+    /// A client session fed by a scripted transport, plus the sender for inbound
+    /// frames.
+    fn scripted_session_with_config(config: Config) -> (Session, mpsc::UnboundedSender<Bytes>) {
+        let (session, tx, _) = scripted_peer(config);
         (session, tx)
     }
 
     fn scripted_session() -> (Session, mpsc::UnboundedSender<Bytes>) {
         scripted_session_with_config(Config::new(Version::QMux01))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_handshake_frames_win_after_delayed_poll() {
+        for version in [Version::QMux00, Version::QMux01, Version::QMux02] {
+            for peer_closed in [false, true] {
+                let mut config = Config::new(version);
+                config.handshake_timeout = Duration::from_secs(1);
+                config.max_idle_timeout = 0;
+                config.rtt_interval = Duration::ZERO;
+                let params = config.to_transport_params();
+                let (session, incoming) = scripted_session_with_config(config);
+                incoming
+                    .send(Frame::TransportParameters(params).encode(version).unwrap())
+                    .unwrap();
+                if peer_closed {
+                    let frame = Frame::ConnectionClose(crate::proto::ConnectionClose {
+                        code: VarInt::from_u32(42),
+                        reason: "peer closed".into(),
+                    });
+                    incoming.send(frame.encode(version).unwrap()).unwrap();
+                }
+                // No spawned session task is polled until the clock has passed
+                // its deadline, with the peer's frame already readable.
+                tokio::time::advance(Duration::from_secs(2)).await;
+                if peer_closed {
+                    let error = tokio::time::timeout(Duration::from_secs(1), session.closed())
+                        .await
+                        .unwrap();
+                    assert!(
+                        matches!(error, Error::ConnectionReset { code, .. } if code.into_inner() == 42)
+                    );
+                } else {
+                    session.established().await.unwrap();
+                    assert!(
+                        tokio::time::timeout(Duration::from_secs(1), session.closed())
+                            .await
+                            .is_err()
+                    );
+                }
+            }
+        }
     }
 
     /// Encode a STREAM frame on a server-initiated uni stream (peer-initiated and
@@ -3683,8 +3945,17 @@ mod recv_open_tests {
     }
 
     fn uni_stream_at(index: u64, offset: u64, data: &'static [u8], fin: bool) -> Bytes {
+        stream_at(
+            StreamId::new(index, StreamDir::Uni, true),
+            offset,
+            data,
+            fin,
+        )
+    }
+
+    fn stream_at(id: StreamId, offset: u64, data: &'static [u8], fin: bool) -> Bytes {
         Frame::Stream(Stream {
-            id: StreamId::new(index, StreamDir::Uni, true),
+            id,
             offset,
             data: Bytes::from_static(data),
             fin,
@@ -3695,8 +3966,12 @@ mod recv_open_tests {
 
     /// Encode a RESET_STREAM frame on a server-initiated uni stream.
     fn uni_reset(index: u64, final_size: u64) -> Bytes {
+        reset(StreamId::new(index, StreamDir::Uni, true), final_size)
+    }
+
+    fn reset(id: StreamId, final_size: u64) -> Bytes {
         Frame::ResetStream(ResetStream {
-            id: StreamId::new(index, StreamDir::Uni, true),
+            id,
             code: VarInt::from_u32(0),
             final_size,
             reliable_size: None,
@@ -3881,6 +4156,160 @@ mod recv_open_tests {
         assert_eq!(recv.read_all().await.unwrap().as_ref(), b"12345");
     }
 
+    /// A 100-byte connection and stream window, so a few streams exhaust it.
+    fn small_window() -> Config {
+        let mut config = Config::new(Version::QMux01);
+        config.max_data = 100;
+        config.max_stream_data_uni = 100;
+        config.max_stream_data_bidi_local = 100;
+        config
+    }
+
+    /// Send a QX_PING request and collect every frame the session writes up to
+    /// its response, which follows everything the frames before it caused.
+    async fn sync(
+        tx: &mpsc::UnboundedSender<Bytes>,
+        out: &mut mpsc::UnboundedReceiver<Bytes>,
+        sequence: u64,
+    ) -> Vec<Frame> {
+        let ping = Frame::Ping(Ping {
+            sequence,
+            response: false,
+        });
+        tx.send(ping.encode(Version::QMux01).unwrap()).unwrap();
+        let mut frames = Vec::new();
+        loop {
+            let record = tokio::time::timeout(Duration::from_secs(1), out.recv())
+                .await
+                .expect("no ping response")
+                .expect("session stopped writing");
+            frames.extend(Frame::decode_record(record).unwrap());
+            if frames
+                .iter()
+                .any(|f| matches!(f, Frame::Ping(p) if p.response && p.sequence == sequence))
+            {
+                return frames;
+            }
+        }
+    }
+
+    fn max_data(frames: &[Frame]) -> Vec<u64> {
+        frames
+            .iter()
+            .filter_map(|frame| match frame {
+                Frame::MaxData(max) => Some(*max),
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn accept(session: &Session) -> super::RecvStream {
+        tokio::time::timeout(Duration::from_secs(1), session.accept_uni())
+            .await
+            .expect("accept_uni timed out")
+            .expect("accept_uni failed")
+    }
+
+    /// Streams dropped with unread data return it to the connection window, so
+    /// a peer that fills more than the window across them can still open a
+    /// fresh stream.
+    #[tokio::test]
+    async fn dropped_streams_return_connection_credit() {
+        let (session, tx) = scripted_session_with_config(small_window());
+
+        for index in 0..4 {
+            tx.send(uni_stream(index, &[0; 60], false)).unwrap();
+            drop(accept(&session).await);
+        }
+
+        tx.send(uni_stream(4, &[0; 60], true)).unwrap();
+        let mut recv = accept(&session).await;
+        assert_eq!(recv.read_all().await.unwrap().len(), 60);
+    }
+
+    /// RFC 9000 §4.5: data the peer sends after STOP_SENDING, up to its final
+    /// size, still counts against MAX_DATA, so it is credited back exactly once.
+    #[tokio::test]
+    async fn stopped_stream_credits_late_data() {
+        let (session, tx, mut out) = scripted_peer(small_window());
+
+        tx.send(uni_stream(0, &[0; 10], false)).unwrap();
+        accept(&session).await.stop(0);
+
+        // In flight before the peer saw STOP_SENDING. 70 of 100 consumed crosses
+        // the half-window threshold, so MAX_DATA advances to 70 + 100.
+        tx.send(uni_stream_at(0, 10, &[0; 60], false)).unwrap();
+        tx.send(uni_reset(0, 70)).unwrap();
+        // Retired: neither may count again.
+        tx.send(uni_stream_at(0, 70, &[0; 5], false)).unwrap();
+        tx.send(uni_reset(0, 70)).unwrap();
+
+        assert_eq!(max_data(&sync(&tx, &mut out, 0).await), [170]);
+    }
+
+    /// The RESET_STREAM gap on a stopped stream, bytes we never see, is
+    /// credited back once.
+    #[tokio::test]
+    async fn stopped_stream_credits_reset_gap() {
+        let (session, tx, mut out) = scripted_peer(small_window());
+
+        tx.send(uni_stream(0, &[0; 10], false)).unwrap();
+        accept(&session).await.stop(0);
+
+        tx.send(uni_reset(0, 70)).unwrap();
+        tx.send(uni_reset(0, 70)).unwrap();
+
+        assert_eq!(max_data(&sync(&tx, &mut out, 0).await), [170]);
+    }
+
+    /// The same accounting holds for a stream we opened, whose late frames
+    /// after retirement must not be charged either.
+    #[tokio::test]
+    async fn stopped_local_stream_credits_late_data() {
+        let (session, tx, mut out) = scripted_peer(small_window());
+        let params = Config::new(Version::QMux01).to_transport_params();
+        tx.send(
+            Frame::TransportParameters(params)
+                .encode(Version::QMux01)
+                .unwrap(),
+        )
+        .unwrap();
+
+        let (_send, mut recv) = tokio::time::timeout(Duration::from_secs(1), session.open_bi())
+            .await
+            .expect("open_bi timed out")
+            .expect("open_bi failed");
+        let id = StreamId::new(0, StreamDir::Bi, false);
+        tx.send(stream_at(id, 0, &[0; 10], false)).unwrap();
+        recv.stop(0);
+
+        // 40 of 100 consumed crosses the half-window threshold: MAX_DATA 140.
+        // The 30-byte reset gap then leaves the window short of another update.
+        tx.send(stream_at(id, 10, &[0; 30], false)).unwrap();
+        tx.send(reset(id, 70)).unwrap();
+        tx.send(stream_at(id, 70, &[0; 5], false)).unwrap();
+
+        assert_eq!(max_data(&sync(&tx, &mut out, 0).await), [140]);
+    }
+
+    /// A stopped stream keeps its MAX_STREAMS slot until its final size is
+    /// known, so a peer ignoring STOP_SENDING cannot open streams without bound.
+    #[tokio::test]
+    async fn stopped_stream_holds_its_stream_slot_until_reset() {
+        let mut config = Config::new(Version::QMux01);
+        config.max_streams_uni = 1;
+        let (session, tx, mut out) = scripted_peer(config);
+
+        tx.send(uni_stream(0, b"x", false)).unwrap();
+        drop(accept(&session).await);
+        let frames = sync(&tx, &mut out, 0).await;
+        assert!(!frames.iter().any(|f| matches!(f, Frame::MaxStreamsUni(_))));
+
+        tx.send(uni_reset(0, 1)).unwrap();
+        let frames = sync(&tx, &mut out, 1).await;
+        assert!(frames.iter().any(|f| matches!(f, Frame::MaxStreamsUni(2))));
+    }
+
     /// `closed` has to drain STREAM frames to observe the FIN, so the data it
     /// pulls off the wire must queue behind whatever a partial `read_chunk` left
     /// unread. Overwriting the unread remainder instead doesn't just lose those
@@ -3936,6 +4365,8 @@ mod recv_open_tests {
             inbound_reset: reset,
             recv_credit: super::Credit::new(0),
             recv_offset: 0,
+            unread: super::Unread::default(),
+            _slot: None,
         };
         streams.close();
         assert!(!streams.open(StreamId::new(0, StreamDir::Bi, false), send, Some(recv)));
@@ -4060,10 +4491,9 @@ mod recv_open_tests {
         ));
     }
 
-    /// Streams raced against a dropped `RecvStream`: dropping it queues
-    /// STOP_SENDING, and the writer task removes the receive entry while the
-    /// reader handles the peer's next frame on that stream. Enough iterations
-    /// to land the removal mid-frame; a single lookup makes the race benign.
+    /// Streams raced against a dropped `RecvStream`: dropping it stops the
+    /// stream while the reader handles the peer's next frame on that stream.
+    /// Enough iterations to land the stop mid-frame.
     const RACE_ITERATIONS: u64 = 10_000;
 
     fn race_session() -> (Session, mpsc::UnboundedSender<Bytes>) {
@@ -4107,6 +4537,54 @@ mod recv_open_tests {
             tx.send(uni_stream(i, b"y", false)).unwrap();
             drop(recv);
         }
+    }
+
+    /// The reader's send lands in a window of a few instructions, so this race
+    /// needs more iterations than the others to hit it.
+    const DROP_RACE_ITERATIONS: u64 = 100_000;
+
+    /// Data the reader delivers while a dropped `RecvStream` drains its queue is
+    /// credited exactly once, by one side or the other.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn data_racing_drop_is_credited() {
+        // Wide enough that a peer sending 90 bytes a stream never outruns the
+        // credit `Credit` holds back below its update threshold.
+        let mut config = Config::new(Version::QMux01);
+        config.max_data = 1_000;
+        config.max_streams_uni = DROP_RACE_ITERATIONS + 1;
+        let params = config.to_transport_params();
+        let (session, tx) = scripted_session_with_config(config);
+        // Establish the session: this runs in real time, so a slow host would
+        // otherwise hit the handshake timeout and close it mid-loop.
+        tx.send(
+            Frame::TransportParameters(params)
+                .encode(Version::QMux01)
+                .unwrap(),
+        )
+        .unwrap();
+        for i in 0..DROP_RACE_ITERATIONS {
+            tx.send(uni_stream(i, &[0; 60], false)).unwrap();
+            let recv = tokio::time::timeout(Duration::from_secs(1), session.accept_uni())
+                .await
+                .expect("accept_uni timed out")
+                .expect("accept_uni failed");
+            tx.send(uni_stream_at(i, 60, &[0; 30], false)).unwrap();
+            drop(recv);
+            tx.send(uni_reset(i, 90)).unwrap();
+        }
+
+        // The reader handles frames in order, so once this stream is read every
+        // frame above has been credited, or lost.
+        tx.send(uni_stream(DROP_RACE_ITERATIONS, b"x", true))
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), session.accept_uni())
+            .await
+            .expect("accept_uni timed out")
+            .expect("accept_uni failed")
+            .read_all()
+            .await
+            .unwrap();
+        assert_eq!(session.conn_recv_credit.window(), 1_000);
     }
 
     /// Older QMux drafts were emitted by implementations that always wrote a
@@ -5007,6 +5485,60 @@ mod teardown_tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn handshake_timeout_releases_wedged_writer_with_retained_session() {
+        use web_transport_trait::Session as _;
+
+        for version in [Version::QMux00, Version::QMux01, Version::QMux02] {
+            let (entered_tx, mut entered_rx) = mpsc::unbounded_channel();
+            let (dropped_tx, mut dropped_rx) = mpsc::unbounded_channel();
+            let mut config = Config::new(version);
+            config.handshake_timeout = Duration::from_secs(1);
+            let session = Session::new(
+                WedgedTransport {
+                    entered_send: entered_tx,
+                    dropped: dropped_tx,
+                },
+                false,
+                config,
+            );
+            entered_rx.recv().await.unwrap();
+            let error = tokio::time::timeout(Duration::from_secs(2), session.closed())
+                .await
+                .unwrap();
+            assert!(matches!(error, Error::HandshakeTimeout), "{error:?}");
+            tokio::time::timeout(Duration::from_secs(1), dropped_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn async_entrypoints_report_shared_handshake_timeout() {
+        for is_server in [false, true] {
+            let (entered_send, _entered_rx) = mpsc::unbounded_channel();
+            let (dropped, _dropped_rx) = mpsc::unbounded_channel();
+            let transport = WedgedTransport {
+                entered_send,
+                dropped,
+            };
+            let mut config = Config::new(Version::QMux02);
+            config.handshake_timeout = Duration::from_secs(1);
+            let establish = async {
+                if is_server {
+                    Session::accept(transport, config).await
+                } else {
+                    Session::connect(transport, config).await
+                }
+            };
+            let result = tokio::time::timeout(Duration::from_secs(2), establish)
+                .await
+                .expect("establishment stayed pending");
+            assert!(matches!(result, Err(Error::HandshakeTimeout)));
+        }
+    }
+
     /// A writer parked inside `send()` on a wedged transport must still observe
     /// teardown when the last `Session` clone drops, cancelling the in-flight
     /// write instead of staying alive until the transport eventually errors.
@@ -5257,24 +5789,34 @@ mod credit_update_tests {
     use std::time::Duration;
 
     use bytes::Bytes;
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, Notify};
     use web_transport_trait::{SendStream as _, Session as _};
 
     use super::{Reader, Session, Transport, Writer};
-    use crate::proto::{Frame, TransportParams};
+    use crate::proto::{Frame, StopSending, TransportParams};
     use crate::{Config, Error, StreamDir, StreamId, Version};
+    use web_transport_proto::VarInt;
 
     const VERSIONS: [Version; 3] = [Version::QMux00, Version::QMux01, Version::QMux02];
+
+    const CONTROL_VERSIONS: [Version; 4] = [
+        Version::WebTransport,
+        Version::QMux00,
+        Version::QMux01,
+        Version::QMux02,
+    ];
 
     /// A transport whose inbound frames are scripted and whose outbound records
     /// are kept for inspection.
     struct ScriptedTransport {
         incoming: mpsc::UnboundedReceiver<Bytes>,
         outgoing: Arc<Mutex<Vec<Bytes>>>,
+        written: Arc<Notify>,
     }
 
     struct ScriptedWriter {
         outgoing: Arc<Mutex<Vec<Bytes>>>,
+        written: Arc<Notify>,
     }
 
     struct ScriptedReader {
@@ -5289,6 +5831,7 @@ mod credit_update_tests {
             (
                 ScriptedWriter {
                     outgoing: self.outgoing,
+                    written: self.written,
                 },
                 ScriptedReader {
                     incoming: self.incoming,
@@ -5300,6 +5843,7 @@ mod credit_update_tests {
     impl Writer for ScriptedWriter {
         async fn send(&mut self, data: Bytes) -> Result<(), Error> {
             self.outgoing.lock().unwrap().push(data);
+            self.written.notify_one();
             Ok(())
         }
 
@@ -5321,6 +5865,7 @@ mod credit_update_tests {
         version: Version,
         inbound: mpsc::UnboundedSender<Bytes>,
         outbound: Arc<Mutex<Vec<Bytes>>>,
+        written: Arc<Notify>,
     }
 
     impl Peer {
@@ -5330,19 +5875,55 @@ mod credit_update_tests {
                 .unwrap();
         }
 
-        /// Payload bytes the session has written on stream `id`.
-        fn sent_on(&self, id: StreamId) -> usize {
+        fn received(&self) -> Vec<Frame> {
             self.outbound
                 .lock()
                 .unwrap()
                 .iter()
-                .flat_map(|record| match self.version {
-                    Version::QMux00 => Frame::decode(record.clone(), self.version)
-                        .unwrap()
-                        .into_iter()
-                        .collect(),
-                    _ => Frame::decode_record(record.clone()).unwrap(),
+                .flat_map(|record| {
+                    if self.version.uses_records() {
+                        Frame::decode_record(record.clone()).unwrap()
+                    } else {
+                        Frame::decode(record.clone(), self.version)
+                            .unwrap()
+                            .into_iter()
+                            .collect()
+                    }
                 })
+                .collect()
+        }
+
+        async fn wait_for(&self, predicate: impl Fn(&Frame) -> bool) -> Frame {
+            tokio::time::timeout(Duration::from_secs(1), async {
+                loop {
+                    if let Some(frame) = self.received().into_iter().find(&predicate) {
+                        return frame;
+                    }
+                    self.written.notified().await;
+                }
+            })
+            .await
+            .expect("expected frame was not written")
+        }
+
+        async fn sync(&self, session: &Session, sequence: u64) {
+            // A peer stream is an input barrier supported by every QMux draft.
+            self.send(Frame::Stream(crate::Stream {
+                id: StreamId::new(sequence, StreamDir::Uni, !session.is_server),
+                offset: 0,
+                data: Bytes::new(),
+                fin: true,
+            }));
+            tokio::time::timeout(Duration::from_secs(1), session.accept_uni())
+                .await
+                .expect("peer input was not processed")
+                .unwrap();
+        }
+
+        /// Payload bytes the session has written on stream `id`.
+        fn sent_on(&self, id: StreamId) -> usize {
+            self.received()
+                .into_iter()
                 .map(|frame| match frame {
                     Frame::Stream(stream) if stream.id == id => stream.data.len(),
                     _ => 0,
@@ -5351,24 +5932,33 @@ mod credit_update_tests {
         }
     }
 
-    /// A client session opposite a scripted server that has announced `params`.
-    fn scripted_session(version: Version, params: TransportParams) -> (Session, Peer) {
+    /// A session opposite a scripted peer that has announced `params`.
+    fn scripted_session(
+        version: Version,
+        params: TransportParams,
+        is_server: bool,
+    ) -> (Session, Peer) {
         let (tx, rx) = mpsc::unbounded_channel();
         let outbound = Arc::new(Mutex::new(Vec::new()));
+        let written = Arc::new(Notify::new());
         let session = Session::new(
             ScriptedTransport {
                 incoming: rx,
                 outgoing: outbound.clone(),
+                written: written.clone(),
             },
-            false,
+            is_server,
             Config::new(version),
         );
         let peer = Peer {
             version,
             inbound: tx,
             outbound,
+            written,
         };
-        peer.send(Frame::TransportParameters(params));
+        if version.is_qmux() {
+            peer.send(Frame::TransportParameters(params));
+        }
         (session, peer)
     }
 
@@ -5387,7 +5977,7 @@ mod credit_update_tests {
     #[tokio::test(start_paused = true)]
     async fn stale_limits_are_ignored() {
         for version in VERSIONS {
-            let (session, peer) = scripted_session(version, small_params(version));
+            let (session, peer) = scripted_session(version, small_params(version), false);
             let mut send = session.open_uni().await.unwrap();
             let id = StreamId::new(0, StreamDir::Uni, false);
 
@@ -5433,7 +6023,7 @@ mod credit_update_tests {
     async fn closed_with(frame: Frame) -> Vec<Error> {
         let mut errors = Vec::new();
         for version in VERSIONS {
-            let (session, peer) = scripted_session(version, small_params(version));
+            let (session, peer) = scripted_session(version, small_params(version), false);
             peer.send(frame.clone());
             let err = tokio::time::timeout(Duration::from_secs(10), session.closed())
                 .await
@@ -5441,6 +6031,32 @@ mod credit_update_tests {
             errors.push(err);
         }
         errors
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn initial_max_streams_above_2_60_fails_connect() {
+        for version in VERSIONS {
+            for bidi in [true, false] {
+                let mut params = small_params(version);
+                if bidi {
+                    params.initial_max_streams_bidi = (1 << 60) + 1;
+                } else {
+                    params.initial_max_streams_uni = (1 << 60) + 1;
+                }
+                let (tx, rx) = mpsc::unbounded_channel();
+                tx.send(Frame::TransportParameters(params).encode(version).unwrap())
+                    .unwrap();
+                let transport = ScriptedTransport {
+                    incoming: rx,
+                    outgoing: Arc::new(Mutex::new(Vec::new())),
+                    written: Arc::new(Notify::new()),
+                };
+                assert!(matches!(
+                    Session::connect(transport, Config::new(version)).await,
+                    Err(Error::TransportParameter)
+                ));
+            }
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -5462,5 +6078,384 @@ mod credit_update_tests {
         for err in closed_with(Frame::MaxStreamData { id, max: 10 }).await {
             assert!(matches!(err, Error::InvalidStreamId), "got {err:?}");
         }
+    }
+    fn send_controls(version: Version, id: StreamId) -> Vec<Frame> {
+        let mut frames = Vec::new();
+        if version.is_qmux() {
+            frames.push(Frame::MaxStreamData { id, max: 10 });
+        }
+        frames.push(Frame::StopSending(StopSending {
+            id,
+            code: VarInt::from_u32(42),
+        }));
+        frames
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn send_controls_on_unopened_local_streams_are_rejected() {
+        for version in CONTROL_VERSIONS {
+            for is_server in [false, true] {
+                for dir in [StreamDir::Uni, StreamDir::Bi] {
+                    for opened in [0, 2] {
+                        for index in [opened, opened + 10] {
+                            for frame in
+                                send_controls(version, StreamId::new(index, dir, is_server))
+                            {
+                                let params = Config::new(version).to_transport_params();
+                                let (session, peer) = scripted_session(version, params, is_server);
+                                // Advancing the other direction must not open this ID.
+                                for _ in 0..3 {
+                                    match dir {
+                                        StreamDir::Bi => {
+                                            session.open_uni().await.unwrap();
+                                        }
+                                        StreamDir::Uni => {
+                                            session.open_bi().await.unwrap();
+                                        }
+                                    }
+                                }
+                                for _ in 0..opened {
+                                    match dir {
+                                        StreamDir::Uni => {
+                                            session.open_uni().await.unwrap();
+                                        }
+                                        StreamDir::Bi => {
+                                            session.open_bi().await.unwrap();
+                                        }
+                                    }
+                                }
+                                peer.send(frame.clone());
+                                let error =
+                                    tokio::time::timeout(Duration::from_secs(1), session.closed())
+                                        .await
+                                        .unwrap_or_else(|_| {
+                                            panic!("{version:?} {frame:?} was accepted")
+                                        });
+                                assert!(matches!(error, Error::InvalidStreamId), "{error:?}");
+                                let close = peer
+                                    .wait_for(|f| matches!(f, Frame::ConnectionClose(_)))
+                                    .await;
+                                let Frame::ConnectionClose(close) = close else {
+                                    unreachable!()
+                                };
+                                assert_eq!(close.code.into_inner(), 1002);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn send_controls_on_opened_and_retired_local_streams_are_allowed() {
+        for version in CONTROL_VERSIONS {
+            for is_server in [false, true] {
+                for dir in [StreamDir::Uni, StreamDir::Bi] {
+                    let mut params = Config::new(version).to_transport_params();
+                    params.initial_max_stream_data_uni = 0;
+                    params.initial_max_stream_data_bidi_remote = 0;
+                    let (session, peer) = scripted_session(version, params, is_server);
+                    let (mut send, recv) = match dir {
+                        StreamDir::Uni => (session.open_uni().await.unwrap(), None),
+                        StreamDir::Bi => {
+                            let (send, recv) = session.open_bi().await.unwrap();
+                            (send, Some(recv))
+                        }
+                    };
+                    let id = StreamId::new(0, dir, is_server);
+                    if version.is_qmux() {
+                        peer.send(Frame::MaxStreamData { id, max: 10 });
+                    }
+                    assert_eq!(
+                        tokio::time::timeout(Duration::from_secs(1), send.write(b"x"))
+                            .await
+                            .expect("MAX_STREAM_DATA did not grant credit")
+                            .unwrap(),
+                        1
+                    );
+                    peer.send(Frame::StopSending(StopSending {
+                        id,
+                        code: VarInt::from_u32(42),
+                    }));
+                    peer.sync(&session, 0).await;
+                    assert!(
+                        matches!(tokio::time::timeout(Duration::from_secs(1), send.closed())
+                            .await.expect("STOP_SENDING was ignored"), Err(Error::StreamStop(code)) if code.into_inner() == 42)
+                    );
+                    drop(send);
+                    drop(recv);
+                    peer.wait_for(|f| matches!(f, Frame::ResetStream(reset) if reset.id == id))
+                        .await;
+                    assert!(!session.streams.lock().unwrap().send.contains_key(&id));
+                    for frame in send_controls(version, id) {
+                        peer.send(frame);
+                    }
+                    peer.sync(&session, 1).await;
+                    assert!(!peer
+                        .received()
+                        .iter()
+                        .any(|f| matches!(f, Frame::ConnectionClose(_))));
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn send_controls_on_peer_initiated_streams_keep_their_behavior() {
+        for version in CONTROL_VERSIONS {
+            for is_server in [false, true] {
+                let id = StreamId::new(0, StreamDir::Uni, !is_server);
+                for frame in send_controls(version, id) {
+                    let params = Config::new(version).to_transport_params();
+                    let (session, peer) = scripted_session(version, params, is_server);
+                    let id = StreamId::new(10, StreamDir::Bi, !is_server);
+                    for frame in send_controls(version, id) {
+                        peer.send(frame);
+                    }
+                    peer.sync(&session, 0).await;
+                    assert!(session.streams.lock().unwrap().send.is_empty());
+                    peer.send(frame);
+                    let error = tokio::time::timeout(Duration::from_secs(1), session.closed())
+                        .await
+                        .expect("receive-only send control was accepted");
+                    assert!(matches!(error, Error::InvalidStreamId), "{error:?}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod socket_stats_tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::sync::oneshot;
+    use web_transport_trait::{RecvStream as _, Session as _, Stats as _};
+
+    struct Stats {
+        panic: AtomicBool,
+        _released: oneshot::Sender<()>,
+    }
+
+    impl crate::SocketStats for Stats {
+        fn rtt(&self) -> Option<Duration> {
+            assert!(!self.panic.swap(false, Ordering::Relaxed), "stats panic");
+            Some(Duration::from_millis(1))
+        }
+    }
+
+    struct TestTransport {
+        stats: crate::SharedSocketStats,
+        incoming: mpsc::UnboundedReceiver<Bytes>,
+        received: mpsc::UnboundedSender<()>,
+        failed: oneshot::Receiver<()>,
+        closing: oneshot::Sender<()>,
+    }
+
+    struct TestReader {
+        incoming: mpsc::UnboundedReceiver<Bytes>,
+        received: mpsc::UnboundedSender<()>,
+    }
+
+    struct TestWriter {
+        failed: oneshot::Receiver<()>,
+        closing: Option<oneshot::Sender<()>>,
+    }
+
+    impl Transport for TestTransport {
+        type Reader = TestReader;
+        type Writer = TestWriter;
+
+        fn socket_stats(&self) -> Option<crate::SharedSocketStats> {
+            Some(self.stats.clone())
+        }
+
+        fn split(self) -> (Self::Writer, Self::Reader) {
+            (
+                TestWriter {
+                    failed: self.failed,
+                    closing: Some(self.closing),
+                },
+                TestReader {
+                    incoming: self.incoming,
+                    received: self.received,
+                },
+            )
+        }
+    }
+
+    impl Reader for TestReader {
+        async fn recv(&mut self) -> Result<Bytes, Error> {
+            let data = self.incoming.recv().await.ok_or(Error::Closed)?;
+            self.received.send(()).unwrap();
+            Ok(data)
+        }
+    }
+
+    impl Writer for TestWriter {
+        async fn send(&mut self, _: Bytes) -> Result<(), Error> {
+            Ok(())
+        }
+        async fn close(&mut self) -> Result<(), Error> {
+            self.closing.take().unwrap().send(()).ok();
+            std::future::pending().await
+        }
+        async fn maintain(&mut self) -> Result<(), Error> {
+            let _ = (&mut self.failed).await;
+            Err(Error::Closed)
+        }
+    }
+
+    struct Fixture {
+        session: Session,
+        incoming: mpsc::UnboundedSender<Bytes>,
+        received: mpsc::UnboundedReceiver<()>,
+        fail: oneshot::Sender<()>,
+        released: oneshot::Receiver<()>,
+        closing: oneshot::Receiver<()>,
+    }
+
+    fn fixture(panic: bool) -> Fixture {
+        let (released, done) = oneshot::channel();
+        let stats = Arc::new(Stats {
+            panic: AtomicBool::new(panic),
+            _released: released,
+        });
+        let (incoming, reader) = mpsc::unbounded_channel();
+        let (received, received_rx) = mpsc::unbounded_channel();
+        let (fail, failed) = oneshot::channel();
+        let (closing, close_started) = oneshot::channel();
+        let session = Session::new(
+            TestTransport {
+                stats,
+                incoming: reader,
+                received,
+                failed,
+                closing,
+            },
+            false,
+            Config::new(Version::WebTransport),
+        );
+        Fixture {
+            session,
+            incoming,
+            received: received_rx,
+            fail,
+            released: done,
+            closing: close_started,
+        }
+    }
+
+    async fn released(done: oneshot::Receiver<()>) {
+        tokio::time::timeout(Duration::from_secs(1), done)
+            .await
+            .expect("stats retained after termination")
+            .expect_err("stats signal by dropping");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn full_accept_queue_releases_stats_without_losing_received_streams() {
+        for dir in [StreamDir::Uni, StreamDir::Bi] {
+            for writer_failure in [false, true] {
+                let mut f = fixture(false);
+                let frame = |index| {
+                    Frame::Stream(Stream {
+                        id: StreamId::new(index as u64, dir, true),
+                        offset: 0,
+                        data: Bytes::from_static(b"received"),
+                        fin: true,
+                    })
+                    .encode(Version::WebTransport)
+                    .unwrap()
+                };
+                for index in 0..=ACCEPT_QUEUE_CAPACITY {
+                    f.incoming.send(frame(index)).unwrap();
+                    tokio::time::timeout(Duration::from_secs(1), f.received.recv())
+                        .await
+                        .expect("reader stopped before accept queue filled")
+                        .unwrap();
+                }
+                // A further frame cannot reach recv() while delivery of the
+                // preceding stream is parked on the full accept queue.
+                f.incoming.send(frame(ACCEPT_QUEUE_CAPACITY + 1)).unwrap();
+                assert!(
+                    tokio::time::timeout(Duration::from_secs(1), f.received.recv())
+                        .await
+                        .is_err()
+                );
+                if writer_failure {
+                    f.fail.send(()).unwrap();
+                } else {
+                    f.session.close(0, "done");
+                }
+                released(f.released).await;
+                assert_eq!(f.session.stats().rtt(), None);
+                tokio::time::timeout(Duration::from_secs(1), async {
+                    for _ in 0..ACCEPT_QUEUE_CAPACITY + 2 {
+                        let mut recv = match dir {
+                            StreamDir::Uni => f.session.accept_uni().await.unwrap(),
+                            StreamDir::Bi => f.session.accept_bi().await.unwrap().1,
+                        };
+                        assert_eq!(recv.read_all().await.unwrap(), b"received"[..]);
+                    }
+                })
+                .await
+                .expect("received streams did not drain after closure");
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn blocked_transport_close_does_not_retain_socket_stats() {
+        let f = fixture(false);
+        f.session.close(0, "done");
+        tokio::time::timeout(Duration::from_secs(1), f.closing)
+            .await
+            .expect("writer did not enter close")
+            .unwrap();
+        released(f.released).await;
+        assert_eq!(f.session.stats().rtt(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn panicking_stats_do_not_poison_future_reads_or_teardown() {
+        let f = fixture(true);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f.session.stats())).is_err()
+        );
+        assert_eq!(f.session.stats().rtt(), Some(Duration::from_millis(1)));
+        drop(f.incoming);
+        released(f.released).await;
+        assert!(matches!(f.session.closed().await, Error::Closed));
+        assert_eq!(f.session.stats().rtt(), None);
+    }
+
+    #[test]
+    fn runtime_shutdown_releases_stats_with_retained_session() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut f = runtime.block_on(async { fixture(false) });
+        drop(runtime);
+        assert!(matches!(
+            f.released.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+        assert_eq!(f.session.stats().rtt(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn close_hides_socket_metrics_and_preserves_qmux_rtt() {
+        let f = fixture(false);
+        let sent = tokio::time::Instant::now();
+        f.session.rtt.sent(0, sent);
+        f.session.rtt.received(0, sent + Duration::from_millis(2));
+        assert_eq!(f.session.stats().rtt(), Some(Duration::from_millis(1)));
+        f.session.close(0, "done");
+        f.session.closed().await;
+        assert_eq!(f.session.stats().rtt(), Some(Duration::from_millis(2)));
+        released(f.released).await;
     }
 }

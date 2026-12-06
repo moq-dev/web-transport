@@ -1,14 +1,9 @@
-use std::{
-    fs,
-    io::{self, Read},
-    path,
-    sync::Arc,
-};
+use std::{path, sync::Arc};
 
 use anyhow::Context;
 
 use clap::Parser;
-use rustls::pki_types::CertificateDer;
+use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use web_transport_quinn::Session;
 
 #[derive(Parser, Debug)]
@@ -39,31 +34,19 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     // Read the PEM certificate chain
-    let chain = fs::File::open(args.tls_cert).context("failed to open cert file")?;
-    let mut chain = io::BufReader::new(chain);
-
-    let chain: Vec<CertificateDer> = rustls_pemfile::certs(&mut chain)
+    let chain: Vec<CertificateDer> = CertificateDer::pem_file_iter(args.tls_cert)
+        .context("failed to open cert file")?
         .collect::<Result<_, _>>()
         .context("failed to load certs")?;
 
     anyhow::ensure!(!chain.is_empty(), "could not find certificate");
 
     // Read the PEM private key
-    let mut keys = fs::File::open(args.tls_key).context("failed to open key file")?;
-
-    // Read the keys into a Vec so we can parse it twice.
-    let mut buf = Vec::new();
-    keys.read_to_end(&mut buf)?;
-
-    // Try to parse a PKCS#8 key
-    // -----BEGIN PRIVATE KEY-----
-    let key = rustls_pemfile::private_key(&mut io::Cursor::new(&buf))
-        .context("failed to load private key")?
-        .context("missing private key")?;
+    let key = PrivateKeyDer::from_pem_file(args.tls_key).context("failed to load private key")?;
 
     // Standard Quinn setup
     let mut config = rustls::ServerConfig::builder_with_provider(
-        web_transport_quinn::crypto::default_provider(),
+        web_transport_quinn::crypto::default_provider()?,
     )
     .with_protocol_versions(&[&rustls::version::TLS13])?
     .with_no_client_auth()
@@ -72,12 +55,17 @@ async fn main() -> anyhow::Result<()> {
     config.max_early_data_size = u32::MAX;
     config.alpn_protocols = vec![web_transport_quinn::ALPN.as_bytes().to_vec()]; // this one is important
 
-    let config: quinn::crypto::rustls::QuicServerConfig = config.try_into()?;
-    let config = quinn::ServerConfig::with_crypto(Arc::new(config));
+    let config: web_transport_quinn::crypto::QuicServerConfig = config.try_into()?;
+    let config = web_transport_quinn::crypto::server_config(Arc::new(config))?;
 
     tracing::info!(addr = %args.addr, "listening");
 
-    let server = quinn::Endpoint::server(config, args.addr)?;
+    let server = quinn::Endpoint::new(
+        web_transport_quinn::crypto::endpoint_config()?,
+        Some(config),
+        std::net::UdpSocket::bind(args.addr)?,
+        quinn::default_runtime().context("no async runtime")?,
+    )?;
 
     // Accept new connections.
     while let Some(conn) = server.accept().await {

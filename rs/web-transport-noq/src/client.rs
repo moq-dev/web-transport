@@ -1,5 +1,5 @@
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::proto::ConnectRequest;
 use noq::crypto::rustls::QuicClientConfig;
@@ -22,17 +22,15 @@ pub enum CongestionControl {
     /// Optimize for low latency (typically BBR).
     LowLatency,
 }
-
 /// Construct a WebTransport [Client] using sane defaults.
 ///
 /// This is optional; advanced users may use [Client::new] directly.
 #[derive(Clone)]
 pub struct ClientBuilder {
-    provider: Result<crypto::Provider, crypto::UnsupportedCpu>,
+    provider: crypto::Provider,
     congestion_controller:
         Option<Arc<dyn noq::congestion::ControllerFactory + Send + Sync + 'static>>,
 }
-
 impl ClientBuilder {
     /// Create a Client builder, which can be used to establish multiple [Session]s.
     pub fn new() -> Self {
@@ -56,27 +54,31 @@ impl ClientBuilder {
         self
     }
 
-    /// Accept any certificate from the server if it uses a known root CA.
+    /// Verify the server certificate with the operating system's trust store.
+    ///
+    /// Verification uses [`rustls_platform_verifier`], so the OS decides which
+    /// roots to trust, including enterprise-installed roots, and applies
+    /// revocation checks where the platform supports them.
+    ///
+    /// On Android, the verifier needs the application `Context`. If the
+    /// application has not initialized rustls-platform-verifier, this
+    /// initializes it from the current `Application`. The application must also
+    /// bundle the verifier's Kotlin component; see the
+    /// [rustls-platform-verifier Android setup](https://github.com/rustls/rustls-platform-verifier#android).
+    ///
+    /// Returns an error if the platform verifier cannot load its trust store,
+    /// such as on a Linux host with no CA certificates installed, or cannot be
+    /// initialized on Android.
     pub fn with_system_roots(self) -> Result<Client, ClientError> {
-        let mut roots = rustls::RootCertStore::empty();
+        #[cfg(target_os = "android")]
+        crate::android::init_platform_verifier()?;
 
-        let native = rustls_native_certs::load_native_certs();
-
-        // Log any errors that occurred while loading the native root certificates.
-        for err in native.errors {
-            tracing::warn!(?err, "failed to load root cert");
-        }
-
-        // Add the platform's native root certificates.
-        for cert in native.certs {
-            if let Err(err) = roots.add(cert) {
-                tracing::warn!(?err, "failed to add root cert");
-            }
-        }
+        let verifier = rustls_platform_verifier::Verifier::new(self.provider.clone())?;
 
         let crypto = self
             .builder()?
-            .with_root_certificates(roots)
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
             .with_no_client_auth();
 
         self.build(crypto)
@@ -87,12 +89,12 @@ impl ClientBuilder {
         self,
         certs: Vec<CertificateDer>,
     ) -> Result<Client, ClientError> {
-        let provider = self.provider.clone()?;
         let hashes = certs
             .iter()
-            .map(|cert| crypto::sha256(&provider, cert).map(|hash| hash.as_ref().to_vec()));
+            .map(|cert| crypto::sha256(&self.provider, cert).map(|hash| hash.as_ref().to_vec()))
+            .collect::<Result<_, _>>()?;
 
-        self.with_server_certificate_hashes(hashes.collect::<Result<_, _>>()?)
+        self.with_server_certificate_hashes(hashes)
     }
 
     /// Supply sha256 hashes for accepted certificates instead of using root CAs.
@@ -102,7 +104,7 @@ impl ClientBuilder {
     ) -> Result<Client, ClientError> {
         // Use a custom fingerprint verifier.
         let fingerprints = Arc::new(ServerFingerprints {
-            provider: self.provider.clone()?,
+            provider: self.provider.clone(),
             fingerprints: hashes,
         });
 
@@ -130,7 +132,7 @@ impl ClientBuilder {
     ) -> Result<rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier>, ClientError>
     {
         Ok(
-            rustls::ClientConfig::builder_with_provider(self.provider.clone()?)
+            rustls::ClientConfig::builder_with_provider(self.provider.clone())
                 .with_protocol_versions(&[&rustls::version::TLS13])?,
         )
     }
@@ -138,9 +140,9 @@ impl ClientBuilder {
     fn build(self, mut crypto: rustls::ClientConfig) -> Result<Client, ClientError> {
         crypto.alpn_protocols = vec![ALPN.as_bytes().to_vec()];
 
-        let client_config =
-            QuicClientConfig::with_initial(Arc::new(crypto), crypto::initial_suite()?)
-                .expect("rind initial suite is AES-128-GCM-SHA256");
+        // An installed provider without AES-128-GCM-SHA256 would otherwise panic in Noq on connect.
+        let client_config = QuicClientConfig::try_from(crypto)
+            .map_err(|_| crypto::ConfigError::NoInitialCipherSuite)?;
         let mut client_config = noq::ClientConfig::new(Arc::new(client_config));
 
         let mut transport = noq::TransportConfig::default();
@@ -150,21 +152,14 @@ impl ClientBuilder {
 
         client_config.transport_config(transport.into());
 
-        let client = crate::endpoint(crypto::endpoint_config()?, None, "[::]:0".parse().unwrap())
-            .map_err(|e| ClientError::IoError(Arc::new(e)))?;
-        Ok(Client {
-            endpoint: client,
-            config: client_config,
-        })
+        Ok(Client::from_config(client_config))
     }
 }
-
 impl Default for ClientBuilder {
     fn default() -> Self {
         Self::new()
     }
 }
-
 /// Builder for dangerous TLS configuration options.
 ///
 /// This builder provides access to potentially insecure TLS configurations.
@@ -173,7 +168,6 @@ impl Default for ClientBuilder {
 pub struct DangerousClientBuilder {
     inner: ClientBuilder,
 }
-
 impl DangerousClientBuilder {
     /// Disable certificate verification entirely.
     ///
@@ -183,7 +177,7 @@ impl DangerousClientBuilder {
     /// This method is safe in the Rust sense (no memory unsafety), but dangerous in the
     /// security sense, hence the explicit `dangerous()` builder requirement.
     pub fn with_no_certificate_verification(self) -> Result<Client, ClientError> {
-        let noop = NoCertificateVerification(self.inner.provider.clone()?);
+        let noop = NoCertificateVerification(self.inner.provider.clone());
 
         let crypto = self
             .inner
@@ -199,7 +193,7 @@ impl DangerousClientBuilder {
 /// A client for connecting to a WebTransport server.
 #[derive(Clone, Debug)]
 pub struct Client {
-    endpoint: noq::Endpoint,
+    endpoints: Arc<Mutex<Binding>>,
     config: noq::ClientConfig,
 }
 
@@ -208,7 +202,10 @@ impl Client {
     ///
     /// The ALPN MUST be set to [ALPN].
     pub fn new(endpoint: noq::Endpoint, config: noq::ClientConfig) -> Self {
-        Self { endpoint, config }
+        Self {
+            endpoints: Arc::new(Mutex::new(Binding::Custom(endpoint))),
+            config,
+        }
     }
 
     /// Connect to the server.
@@ -217,7 +214,6 @@ impl Client {
         request: impl Into<ConnectRequest>,
     ) -> Result<Session, ClientError> {
         let request = request.into();
-
         let port = request.url.port().unwrap_or(443);
 
         // TODO error on username:password in host
@@ -248,16 +244,141 @@ impl Client {
 
         // Connect to the server using the addr we just resolved.
         let conn = self
-            .endpoint
-            .connect_with(self.config.clone(), remote, &host)?;
+            .endpoints
+            .lock()
+            .unwrap()
+            .connect(self.config.clone(), remote, &host)?;
         let conn = conn.await?;
 
         // Connect with the connection we established.
         Session::connect(conn, request).await
     }
 }
+impl Client {
+    /// Create a client that lazily binds one socket for each server address family.
+    ///
+    /// The config must negotiate [`ALPN`]; socket setup errors are returned by [`Self::connect`].
+    fn from_config(config: noq::ClientConfig) -> Self {
+        Self {
+            endpoints: Arc::new(Mutex::new(Binding::Default {
+                ipv4: None,
+                ipv6: None,
+                runtime: ClientRuntime::current(),
+            })),
+            config,
+        }
+    }
+}
 
-/// Panics if endpoint setup fails, including on a CPU rind does not support.
+#[derive(Debug)]
+enum Binding {
+    Custom(noq::Endpoint),
+    Default {
+        ipv4: Option<noq::Endpoint>,
+        ipv6: Option<noq::Endpoint>,
+        runtime: Option<ClientRuntime>,
+    },
+}
+
+#[cfg(test)]
+impl Binding {
+    fn endpoints(&self) -> impl Iterator<Item = &noq::Endpoint> {
+        match self {
+            Self::Custom(endpoint) => [Some(endpoint), None],
+            Self::Default { ipv4, ipv6, .. } => [ipv4.as_ref(), ipv6.as_ref()],
+        }
+        .into_iter()
+        .flatten()
+    }
+}
+
+impl Binding {
+    fn connect(
+        &mut self,
+        config: noq::ClientConfig,
+        remote: SocketAddr,
+        host: &str,
+    ) -> Result<noq::Connecting, ClientError> {
+        let (endpoint, remote) = match self {
+            Binding::Custom(endpoint) => (endpoint, remote),
+            Binding::Default {
+                ipv4,
+                ipv6,
+                runtime,
+            } => {
+                let remote = match remote {
+                    SocketAddr::V6(addr) => addr
+                        .ip()
+                        .to_ipv4_mapped()
+                        .map(|ip| SocketAddr::from((ip, addr.port())))
+                        .unwrap_or(remote),
+                    _ => remote,
+                };
+                let slot = if remote.is_ipv4() { ipv4 } else { ipv6 };
+                if slot.is_none() {
+                    if runtime.is_none() {
+                        *runtime = ClientRuntime::current();
+                    }
+                    let runtime = runtime.as_ref().ok_or_else(|| {
+                        ClientError::IoError(Arc::new(std::io::Error::other(
+                            "no async runtime found",
+                        )))
+                    })?;
+                    *slot = Some(runtime.bind(remote)?);
+                }
+                (slot.as_mut().unwrap(), remote)
+            }
+        };
+        Ok(endpoint.connect_with(config, remote, host)?)
+    }
+}
+#[derive(Debug)]
+struct ClientRuntime {
+    inner: Arc<dyn noq::Runtime>,
+    tokio: Option<tokio::runtime::Handle>,
+}
+impl ClientRuntime {
+    fn current() -> Option<Self> {
+        Some(Self {
+            inner: noq::default_runtime()?,
+            tokio: tokio::runtime::Handle::try_current().ok(),
+        })
+    }
+
+    fn bind(&self, remote: SocketAddr) -> Result<noq::Endpoint, ClientError> {
+        // TokioRuntime registers sockets and spawns drivers in the current context.
+        let _guard = self.tokio.as_ref().map(tokio::runtime::Handle::enter);
+        bind_endpoint(remote, self.inner.clone())
+    }
+}
+fn bind_endpoint(
+    remote: SocketAddr,
+    runtime: Arc<dyn noq::Runtime>,
+) -> Result<noq::Endpoint, ClientError> {
+    let bind: SocketAddr = if remote.is_ipv4() {
+        (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
+    } else {
+        (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
+    };
+    let io = |err| ClientError::IoError(Arc::new(err));
+    let socket = bind_socket(bind).map_err(io)?;
+    noq::Endpoint::new(crypto::endpoint_config()?, None, socket, runtime).map_err(io)
+}
+fn bind_socket(bind: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+    let socket = socket2::Socket::new(
+        socket2::Domain::for_address(bind),
+        socket2::Type::DGRAM,
+        Some(socket2::Protocol::UDP),
+    )?;
+    if bind.is_ipv6() {
+        socket.set_only_v6(true)?;
+    }
+    socket.bind(&bind.into())?;
+    Ok(socket.into())
+}
+
+/// Panics if [`ClientBuilder::with_system_roots`] fails, such as on a host with
+/// no CA certificates or Android when the platform verifier cannot be initialized.
 impl Default for Client {
     fn default() -> Self {
         ClientBuilder::new().with_system_roots().unwrap()
@@ -375,3 +496,6 @@ impl rustls::client::danger::ServerCertVerifier for NoCertificateVerification {
         self.0.signature_verification_algorithms.supported_schemes()
     }
 }
+
+#[cfg(test)]
+mod tests;

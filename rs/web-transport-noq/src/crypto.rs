@@ -1,8 +1,7 @@
 //! Rind TLS and endpoint keys for Noq, with installed rustls provider precedence.
 //!
-//! Pass [`initial_suite`] to Noq's `QuicClientConfig::with_initial` and
-//! `QuicServerConfig::with_initial`, [`endpoint_config`] to `noq::Endpoint::new`,
-//! and use [`server_config`] instead of `noq::ServerConfig::with_crypto`.
+//! Pass [`endpoint_config`] to `noq::Endpoint::new`, and use [`server_config`]
+//! instead of `noq::ServerConfig::with_crypto`.
 
 use std::sync::Arc;
 
@@ -17,71 +16,41 @@ pub use keys::{ResetKey, TokenKey};
 /// A shared reference to a crypto provider.
 pub type Provider = Arc<CryptoProvider>;
 
-/// A CPU feature required by rind is unavailable.
-#[derive(Clone, Debug, Error)]
-#[error("unsupported CPU: {0}")]
-pub struct UnsupportedCpu(pub(crate) String);
-
 /// An error constructing QUIC cryptography.
 #[derive(Clone, Debug, Error)]
 #[non_exhaustive]
 pub enum ConfigError {
-    /// A CPU feature required by rind is unavailable.
-    #[error(transparent)]
-    UnsupportedCpu(#[from] UnsupportedCpu),
     /// The system random source failed.
     #[error("system random source failed")]
     Random,
+    /// The provider lacks the QUIC AES-128-GCM-SHA256 initial suite.
+    #[error("provider has no QUIC AES-128-GCM-SHA256 initial cipher suite")]
+    NoInitialCipherSuite,
 }
 
-/// Checks CPU support before using rind, including with an installed TLS provider.
-fn check_cpu() -> Result<(), UnsupportedCpu> {
-    #[cfg(test)]
-    if REFUSE_CPU.get() {
-        return Err(UnsupportedCpu("simulated missing CPU feature".into()));
-    }
-    rind::cpu::check().map_err(|e| UnsupportedCpu(e.to_string()))
-}
-
-/// Returns the installed process provider, otherwise rind, after checking CPU support.
-pub fn default_provider() -> Result<Provider, UnsupportedCpu> {
-    check_cpu()?;
-    if let Some(provider) = CryptoProvider::get_default().cloned() {
-        return Ok(provider);
-    }
-    rind_rustls::default_provider()
-        .map(Arc::new)
-        .map_err(|e| UnsupportedCpu(e.to_string()))
-}
-
-/// Returns rind's QUIC AES-128-GCM-SHA256 initial suite after checking CPU support.
-pub fn initial_suite() -> Result<rustls::quic::Suite, UnsupportedCpu> {
-    check_cpu()?;
-    Ok(rind_rustls::cipher_suite::TLS13_AES_128_GCM_SHA256
-        .tls13()
-        .expect("TLS 1.3 suite")
-        .quic_suite()
-        .expect("QUIC suite"))
+/// Returns the installed process provider, otherwise rind.
+pub fn default_provider() -> Provider {
+    CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rind_rustls::default_provider()))
 }
 
 /// Creates endpoint configuration with a fresh rind stateless-reset key.
 pub fn endpoint_config() -> Result<noq::EndpointConfig, ConfigError> {
-    check_cpu()?;
     let mut secret = [0; 64];
     rind::rand::fill(&mut secret).map_err(|_| ConfigError::Random)?;
-    Ok(noq::EndpointConfig::new(Arc::new(ResetKey::new(&secret)?)))
+    Ok(noq::EndpointConfig::new(Arc::new(ResetKey::new(&secret))))
 }
 
 /// Creates server configuration with a fresh rind handshake-token key.
 pub fn server_config(
     crypto: Arc<dyn noq::crypto::ServerConfig>,
 ) -> Result<noq::ServerConfig, ConfigError> {
-    check_cpu()?;
     let mut secret = [0; 64];
     rind::rand::fill(&mut secret).map_err(|_| ConfigError::Random)?;
     Ok(noq::ServerConfig::new(
         crypto,
-        Arc::new(TokenKey::new(&secret)?),
+        Arc::new(TokenKey::new(&secret)),
     ))
 }
 
@@ -100,88 +69,45 @@ pub fn sha256(
 }
 
 #[cfg(test)]
-thread_local! {
-    static REFUSE_CPU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn installed_provider_and_cpu_refusal() {
+    fn installed_provider_wins_and_needs_initial_suite() {
         // Isolate the process-wide provider from every other test in this binary.
         const CHILD: &str = "WEB_TRANSPORT_NOQ_PROVIDER_TEST_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "crypto::tests::installed_provider_and_cpu_refusal",
-                ])
+                .args(["--exact", "crypto::tests::installed_provider_wins_and_needs_initial_suite"])
                 .env(CHILD, "1")
                 .output()
                 .unwrap();
             assert!(output.status.success(), "{output:?}");
             return;
         }
-        rustls::crypto::ring::default_provider()
+        // Without AES-128-GCM-SHA256, Noq would panic on connect; the builders refuse it instead.
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        provider
+            .cipher_suites
+            .retain(|s| s.suite() == rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256);
+        provider
             .install_default()
             .expect("only this test installs a provider");
         let provider = CryptoProvider::get_default().unwrap().clone();
-        assert!(Arc::ptr_eq(&default_provider().unwrap(), &provider));
-        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
-        let server_tls = rustls::ServerConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert.cert.der().clone()], key.clone_key().into())
-            .unwrap();
-        let server = Arc::new(
-            noq::crypto::rustls::QuicServerConfig::with_initial(
-                Arc::new(server_tls),
-                initial_suite().unwrap(),
-            )
-            .unwrap(),
-        );
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                REFUSE_CPU.set(false);
-            }
-        }
-        let _reset = Reset;
-        REFUSE_CPU.set(true);
-        assert!(
-            default_provider().is_err(),
-            "installed provider must not bypass rind's CPU check"
-        );
-        assert!(endpoint_config().is_err());
-        assert!(server_config(server).is_err());
-        assert!(ResetKey::new(&[0; 64]).is_err());
-        assert!(TokenKey::new(&[0; 64]).is_err());
-        assert!(initial_suite().is_err());
-        assert!(matches!(
-            crate::ClientBuilder::new().with_system_roots(),
-            Err(crate::ClientError::UnsupportedCpu(_))
-        ));
-        assert!(matches!(
-            crate::ClientBuilder::new().with_server_certificates(vec![]),
-            Err(crate::ClientError::UnsupportedCpu(_))
-        ));
-        assert!(matches!(
-            crate::ClientBuilder::new().with_server_certificate_hashes(vec![]),
-            Err(crate::ClientError::UnsupportedCpu(_))
-        ));
+        assert!(Arc::ptr_eq(&default_provider(), &provider));
         assert!(matches!(
             crate::ClientBuilder::new()
                 .dangerous()
                 .with_no_certificate_verification(),
-            Err(crate::ClientError::UnsupportedCpu(_))
+            Err(crate::ClientError::Crypto(ConfigError::NoInitialCipherSuite))
         ));
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
         assert!(matches!(
-            crate::ServerBuilder::new().with_certificate(vec![], key.into()),
-            Err(crate::ServerError::UnsupportedCpu(_))
+            crate::ServerBuilder::new()
+                .with_addr((std::net::Ipv4Addr::LOCALHOST, 0).into())
+                .with_certificate(vec![cert.cert.der().clone()], key.into()),
+            Err(crate::ServerError::Crypto(ConfigError::NoInitialCipherSuite))
         ));
     }
 }

@@ -7,7 +7,8 @@ pub use web_transport_quinn as quinn;
 pub use web_transport_quinn::CongestionControl;
 
 /// Create a [Client] that can be used to dial multiple [Session]s.
-#[derive(Default, Clone)]
+/// Build a client before cloning it to share its endpoints and configuration.
+#[derive(Default)]
 pub struct ClientBuilder {
     inner: quinn::ClientBuilder,
     protocols: Vec<String>,
@@ -16,6 +17,17 @@ pub struct ClientBuilder {
 impl ClientBuilder {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Use the supplied QUIC transport configuration instead of Quinn's defaults.
+    ///
+    /// Explicit congestion control overrides only its controller, regardless of
+    /// the order this method and [`Self::with_congestion_control`] are called.
+    pub fn with_transport_config(self, transport: quinn::quinn::TransportConfig) -> Self {
+        Self {
+            inner: self.inner.with_transport_config(transport),
+            ..self
+        }
     }
 
     /// Allow a lower latency congestion controller.
@@ -49,7 +61,9 @@ impl ClientBuilder {
         })
     }
 
-    /// Accept certificates using root CAs.
+    /// Verify the server certificate with the operating system's trust store.
+    ///
+    /// See [`web_transport_quinn::ClientBuilder::with_system_roots`].
     pub fn with_system_roots(self) -> Result<Client, Error> {
         Ok(Client {
             inner: self.inner.with_system_roots()?,
@@ -59,13 +73,43 @@ impl ClientBuilder {
 }
 
 /// Used to dial multiple [Session]s.
+///
+/// On native targets, convert a configured [`quinn::Client`] with [`Client::from`]
+/// to preserve its endpoints, TLS and transport configuration.
 #[derive(Clone, Debug)]
 pub struct Client {
     inner: quinn::Client,
     protocols: Vec<String>,
 }
 
+/// Wrap a configured native client without changing its endpoints or configuration.
+impl From<quinn::Client> for Client {
+    fn from(inner: quinn::Client) -> Self {
+        Self {
+            inner,
+            protocols: Vec::new(),
+        }
+    }
+}
+
 impl Client {
+    /// Replace the application protocols (subprotocols) offered by this native client.
+    ///
+    /// Conversion starts with no offers; an empty iterator clears them. Clones share
+    /// the native client, but retain independent offers. The server's selection is
+    /// available through [`Session::protocol`].
+    pub fn with_protocols<I, S>(mut self, protocols: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.protocols = protocols
+            .into_iter()
+            .map(|p| p.as_ref().to_string())
+            .collect();
+        self
+    }
+
     /// Connect to the server.
     pub async fn connect(&self, url: Url) -> Result<Session, Error> {
         let request =
@@ -78,8 +122,8 @@ impl Client {
 ///
 /// NOTE: This is not supported in the WASM runtime, as browsers are clients.
 ///
-/// Use a [web_transport_quinn::ServerBuilder] to create a [web_transport_quinn::Server] and then [Into<Server>].
-/// Alternatively, establish a [web_transport_quinn::Session] directly and then [Into<Session>].
+/// Use a [web_transport_quinn::ServerBuilder] to create a [web_transport_quinn::Server] and then `Into<Server>`.
+/// Alternatively, establish a [web_transport_quinn::Session] directly and then `Into<Session>`.
 pub struct Server {
     inner: quinn::Server,
 }
@@ -103,8 +147,9 @@ impl Server {
 
 /// A WebTransport Session, able to accept/create streams and send/recv datagrams.
 ///
-/// The session can be cloned to create multiple handles, which is which no method is &mut.
-/// The session will be closed with on drop.
+/// Clones share the connection. Dropping the final Session handle closes it immediately,
+/// even if streams remain. An explicit [`Self::close`] already in progress retains its
+/// bounded graceful close.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Session {
     inner: quinn::Session,
@@ -163,7 +208,7 @@ impl Session {
         Ok(self.inner.read_datagram().await?)
     }
 
-    /// Close the connection immediately with a code and reason.
+    /// Close with a code and reason, attempting graceful capsule delivery within a bounded timeout.
     pub fn close(&self, code: u32, reason: &str) {
         self.inner.close(code, reason.as_bytes())
     }
@@ -177,6 +222,11 @@ impl Session {
     /// session established without an HTTP/3 CONNECT request.
     pub fn url(&self) -> Option<&Url> {
         self.inner.request().map(|request| &request.url)
+    }
+
+    /// Return the HTTP/3 CONNECT response and its headers, or `None` for raw QUIC.
+    pub fn response(&self) -> Option<&quinn::proto::ConnectResponse> {
+        self.inner.response()
     }
 
     /// Return the application protocol used to create the session.
@@ -350,5 +400,41 @@ impl From<quinn::ReadError> for Error {
             quinn::ReadError::SessionError(e) => Error::Session(e),
             e => Error::Read(e),
         }
+    }
+}
+
+impl Error {
+    /// Return the peer's CONNECT rejection response, including repeated headers (native only).
+    pub fn response(&self) -> Option<&quinn::proto::ConnectResponse> {
+        match self {
+            Self::Client(quinn::ClientError::HttpError(quinn::ConnectError::ErrorStatus(
+                response,
+            ))) => Some(response),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::*;
+
+    #[test]
+    fn rejection_response_survives_router_error() {
+        let response = quinn::proto::ConnectResponse::new(quinn::http::StatusCode::FORBIDDEN)
+            .with_header(
+                quinn::http::header::SET_COOKIE,
+                quinn::http::HeaderValue::from_static("a=1"),
+            )
+            .with_header(
+                quinn::http::header::SET_COOKIE,
+                quinn::http::HeaderValue::from_static("b=2"),
+            );
+        let error = Error::from(quinn::ClientError::HttpError(
+            quinn::ConnectError::ErrorStatus(Box::new(response)),
+        ));
+        let response = error.response().unwrap();
+        assert_eq!(response.status, quinn::http::StatusCode::FORBIDDEN);
+        assert_eq!(response.headers.get_all("set-cookie").iter().count(), 2);
     }
 }

@@ -3,7 +3,8 @@ use std::sync::Arc;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use tokio::sync::Mutex;
+use rustls_pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+use tokio::sync::{watch, Mutex};
 
 // Teardown safety: every `#[napi] async fn` below runs on napi-rs's global tokio
 // runtime. On `process.exit()` napi tears that runtime down with
@@ -21,18 +22,30 @@ use tokio::sync::Mutex;
 // clones back into `self.inner.lock()` across an await -- that reintroduces the
 // crash.
 
-fn session_error_to_close_info(err: &web_transport_quinn::SessionError) -> NapiCloseInfo {
+fn session_error_to_close_info(
+    err: &web_transport_quinn::SessionError,
+    local: Option<NapiCloseInfo>,
+) -> Result<NapiCloseInfo> {
     match err {
         web_transport_quinn::SessionError::WebTransportError(
             web_transport_quinn::WebTransportError::Closed(code, reason),
-        ) => NapiCloseInfo {
+        ) => Ok(NapiCloseInfo {
             close_code: *code,
             reason: reason.clone(),
-        },
-        other => NapiCloseInfo {
-            close_code: 0,
-            reason: other.to_string(),
-        },
+        }),
+        web_transport_quinn::SessionError::ConnectionError(
+            web_transport_quinn::quinn::ConnectionError::ApplicationClosed(close),
+        ) if close.error_code.into_inner() == 0x100 => {
+            // H3_NO_ERROR is an orderly HTTP/3 shutdown without application close details.
+            Ok(NapiCloseInfo {
+                close_code: 0,
+                reason: String::new(),
+            })
+        }
+        web_transport_quinn::SessionError::ConnectionError(
+            web_transport_quinn::quinn::ConnectionError::LocallyClosed,
+        ) => local.ok_or_else(|| Error::from_reason(err.to_string())),
+        other => Err(Error::from_reason(other.to_string())),
     }
 }
 
@@ -81,7 +94,7 @@ pub struct NapiClient {
 
 #[napi]
 impl NapiClient {
-    /// Create a client that validates server certificates against system root CAs.
+    /// Create a client that verifies server certificates with the operating system's trust store.
     #[napi(factory)]
     pub fn with_system_roots() -> Result<Self> {
         napi::bindgen_prelude::within_runtime_if_available(|| {
@@ -117,6 +130,32 @@ impl NapiClient {
         })
     }
 
+    /// Create a client with certificate verification and QUIC transport options.
+    ///
+    /// Without certificate options, server certificates are verified with the operating system's trust store.
+    #[napi(factory)]
+    pub fn with_options(options: NapiClientOptions) -> Result<Self> {
+        napi::bindgen_prelude::within_runtime_if_available(|| {
+            let builder = web_transport_quinn::ClientBuilder::new().with_transport_config(
+                transport_config(options.idle_timeout, options.keep_alive_interval)?,
+            );
+            let disable_verify = options.server_certificate_disable_verify.unwrap_or(false);
+            let client = match (disable_verify, options.server_certificate_hashes) {
+                (true, Some(_)) => {
+                    return Err(Error::from_reason(
+                        "serverCertificateDisableVerify and serverCertificateHashes cannot be used together",
+                    ))
+                }
+                (true, None) => builder.dangerous().with_no_certificate_verification(),
+                (false, Some(hashes)) => builder
+                    .with_server_certificate_hashes(hashes.iter().map(|h| h.to_vec()).collect()),
+                (false, None) => builder.with_system_roots(),
+            }
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+            Ok(Self { inner: client })
+        })
+    }
+
     /// Connect to a WebTransport server at the given URL.
     #[napi]
     pub async fn connect(
@@ -141,7 +180,7 @@ impl NapiClient {
             .map_err(|e| Error::from_reason(e.to_string()))?;
         Ok(NapiSession {
             inner: session.clone(),
-            closed: Arc::new(Mutex::new(None)),
+            closed: Arc::new(std::sync::Mutex::new(None)),
         })
     }
 }
@@ -153,10 +192,102 @@ pub struct NapiConnectOptions {
     pub protocols: Option<Vec<String>>,
 }
 
+/// Options for creating a WebTransport client.
+#[napi(object)]
+#[derive(Default)]
+#[non_exhaustive]
+pub struct NapiClientOptions {
+    /// Skip all certificate verification. WARNING: Only use for testing.
+    pub server_certificate_disable_verify: Option<bool>,
+    /// Accept only server certificates with these SHA-256 hashes instead of system root CAs.
+    /// An empty list accepts no certificate.
+    pub server_certificate_hashes: Option<Vec<Buffer>>,
+    /// Milliseconds without network activity before a connection closes, or 0 to disable this
+    /// endpoint's timeout. Omitted keeps the 30000 ms default. A connection uses the smaller of both
+    /// peers' timeouts, so a peer's own timeout still applies when this one is disabled.
+    pub idle_timeout: Option<f64>,
+    /// Milliseconds without sending before a keep-alive packet is sent, which keeps an otherwise
+    /// idle connection open when shorter than the idle timeout. Omitted or 0 sends none.
+    pub keep_alive_interval: Option<f64>,
+}
+
+/// Options for binding a WebTransport server.
+#[napi(object)]
+#[derive(Default)]
+#[non_exhaustive]
+pub struct NapiServerOptions {
+    /// Milliseconds without network activity before a connection closes, or 0 to disable this
+    /// endpoint's timeout. Omitted keeps the 30000 ms default. A connection uses the smaller of both
+    /// peers' timeouts, so a peer's own timeout still applies when this one is disabled.
+    pub idle_timeout: Option<f64>,
+    /// Milliseconds without sending before a keep-alive packet is sent, which keeps an otherwise
+    /// idle connection open when shorter than the idle timeout. Omitted or 0 sends none.
+    pub keep_alive_interval: Option<f64>,
+}
+
+/// Build Quinn's transport configuration, changing only the options that were supplied.
+fn transport_config(
+    idle_timeout: Option<f64>,
+    keep_alive_interval: Option<f64>,
+) -> Result<web_transport_quinn::quinn::TransportConfig> {
+    let mut config = web_transport_quinn::quinn::TransportConfig::default();
+    if let Some(ms) = idle_timeout {
+        let timeout = millis("idleTimeout", ms)?
+            .map(web_transport_quinn::quinn::IdleTimeout::try_from)
+            .transpose()
+            .map_err(|e| Error::from_reason(format!("idleTimeout: {e}")))?;
+        config.max_idle_timeout(timeout);
+    }
+    if let Some(ms) = keep_alive_interval {
+        config.keep_alive_interval(millis("keepAliveInterval", ms)?);
+    }
+    Ok(config)
+}
+
+/// Parse a JavaScript millisecond count, where 0 means disabled.
+fn millis(name: &str, ms: f64) -> Result<Option<std::time::Duration>> {
+    // Number.MAX_SAFE_INTEGER: larger integers are not exactly representable in JavaScript.
+    const MAX: f64 = 9_007_199_254_740_991.0;
+    if !(0.0..=MAX).contains(&ms) || ms.fract() != 0.0 {
+        return Err(Error::new(
+            Status::InvalidArg,
+            format!("{name} must be a non-negative safe integer number of milliseconds, got {ms}"),
+        ));
+    }
+    Ok((ms != 0.0).then(|| std::time::Duration::from_millis(ms as u64)))
+}
+
 /// A WebTransport server that accepts incoming sessions.
 #[napi]
 pub struct NapiServer {
-    inner: Arc<Mutex<Option<web_transport_quinn::Server>>>,
+    inner: Arc<ServerState>,
+}
+
+struct ServerState {
+    server: Mutex<Option<web_transport_quinn::Server>>,
+    closed: watch::Sender<bool>,
+}
+
+impl ServerState {
+    async fn finish_accept(
+        &self,
+        mut guard: tokio::sync::MutexGuard<'_, Option<web_transport_quinn::Server>>,
+        request: Option<web_transport_quinn::Request>,
+    ) -> Option<web_transport_quinn::Request> {
+        if request.is_none() {
+            guard.take();
+            return None;
+        }
+        // Unlock before checking shutdown, so close either takes the server itself or is
+        // observed here even when it raced with an accept that already produced a request.
+        drop(guard);
+        if *self.closed.borrow() {
+            self.server.lock().await.take();
+            None
+        } else {
+            request
+        }
+    }
 }
 
 #[napi]
@@ -164,13 +295,25 @@ impl NapiServer {
     /// Create a server bound to the given address with the given TLS certificate.
     #[napi(factory)]
     pub fn bind(addr: String, cert_pem: Buffer, key_pem: Buffer) -> Result<Self> {
+        Self::bind_with_options(addr, cert_pem, key_pem, NapiServerOptions::default())
+    }
+
+    /// Create a server like `bind`, with QUIC transport options.
+    #[napi(factory)]
+    pub fn bind_with_options(
+        addr: String,
+        cert_pem: Buffer,
+        key_pem: Buffer,
+        options: NapiServerOptions,
+    ) -> Result<Self> {
         napi::bindgen_prelude::within_runtime_if_available(|| {
-            let certs = rustls_pemfile::certs(&mut &cert_pem[..])
+            let transport = transport_config(options.idle_timeout, options.keep_alive_interval)?;
+
+            let certs = CertificateDer::pem_slice_iter(&cert_pem)
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(|e| Error::from_reason(format!("invalid certificate PEM: {e}")))?;
-            let key = rustls_pemfile::private_key(&mut &key_pem[..])
-                .map_err(|e| Error::from_reason(format!("invalid private key PEM: {e}")))?
-                .ok_or_else(|| Error::from_reason("no private key found in PEM"))?;
+            let key = PrivateKeyDer::from_pem_slice(&key_pem)
+                .map_err(|e| Error::from_reason(format!("invalid private key PEM: {e}")))?;
 
             let addr: std::net::SocketAddr = addr
                 .parse()
@@ -178,11 +321,15 @@ impl NapiServer {
 
             let server = web_transport_quinn::ServerBuilder::new()
                 .with_addr(addr)
+                .with_transport_config(transport)
                 .with_certificate(certs, key)
                 .map_err(|e| Error::from_reason(e.to_string()))?;
 
             Ok(Self {
-                inner: Arc::new(Mutex::new(Some(server))),
+                inner: Arc::new(ServerState {
+                    server: Mutex::new(Some(server)),
+                    closed: watch::channel(false).0,
+                }),
             })
         })
     }
@@ -192,28 +339,243 @@ impl NapiServer {
     pub async fn accept(&self) -> Result<Option<NapiRequest>> {
         // Own the shared state for the duration of the future (see module note).
         let inner = self.inner.clone();
-        let mut guard = inner.lock().await;
+        let mut closed = inner.closed.subscribe();
+        let mut guard = inner.server.lock().await;
         let server = match guard.as_mut() {
             Some(server) => server,
             None => return Ok(None),
         };
-        match server.accept().await {
-            Some(request) => Ok(Some(NapiRequest {
+        let request = tokio::select! {
+            biased;
+            _ = closed.wait_for(|closed| *closed) => None,
+            request = server.accept() => request,
+        };
+        Ok(inner
+            .finish_accept(guard, request)
+            .await
+            .map(|request| NapiRequest {
                 inner: Arc::new(Mutex::new(Some(request))),
-            })),
-            None => {
-                guard.take();
-                Ok(None)
-            }
-        }
+            }))
     }
 
     /// Close the server, stopping it from accepting new connections.
     #[napi]
     pub fn close(&self) {
         within_runtime_if_available(|| {
-            self.inner.blocking_lock().take();
+            // A pending accept owns the lock. Wake it to drop the server; otherwise drop it now.
+            self.inner.closed.send_replace(true);
+            if let Ok(mut server) = self.inner.server.try_lock() {
+                server.take();
+            }
         });
+    }
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::*;
+    use std::time::Duration;
+    use web_transport_quinn::quinn::{IdleTimeout, TransportConfig};
+
+    // Quinn exposes no getters, so compare the complete configurations.
+    fn assert_config(actual: Result<TransportConfig>, expected: &TransportConfig) {
+        assert_eq!(format!("{:?}", actual.unwrap()), format!("{expected:?}"));
+    }
+
+    #[test]
+    fn omitted_options_keep_quinn_defaults() {
+        let expected = TransportConfig::default();
+        assert_config(transport_config(None, None), &expected);
+        // The default this binding documents.
+        let mut thirty = TransportConfig::default();
+        thirty.max_idle_timeout(Some(Duration::from_secs(30).try_into().unwrap()));
+        thirty.keep_alive_interval(None);
+        assert_eq!(format!("{expected:?}"), format!("{thirty:?}"));
+    }
+
+    #[test]
+    fn options_set_idle_timeout_and_keep_alive() {
+        let mut expected = TransportConfig::default();
+        expected
+            .max_idle_timeout(Some(
+                IdleTimeout::try_from(Duration::from_millis(1500)).unwrap(),
+            ))
+            .keep_alive_interval(Some(Duration::from_millis(250)));
+        assert_config(transport_config(Some(1500.0), Some(250.0)), &expected);
+    }
+
+    #[test]
+    fn zero_disables() {
+        let mut expected = TransportConfig::default();
+        expected.max_idle_timeout(None).keep_alive_interval(None);
+        assert_config(transport_config(Some(0.0), Some(0.0)), &expected);
+        assert_config(transport_config(Some(-0.0), None), &expected);
+    }
+
+    #[test]
+    fn largest_safe_integer_is_accepted() {
+        let max = 9_007_199_254_740_991.0;
+        let mut expected = TransportConfig::default();
+        expected
+            .max_idle_timeout(Some(
+                IdleTimeout::try_from(Duration::from_millis(max as u64)).unwrap(),
+            ))
+            .keep_alive_interval(Some(Duration::from_millis(max as u64)));
+        assert_config(transport_config(Some(max), Some(max)), &expected);
+    }
+
+    #[test]
+    fn invalid_milliseconds_are_rejected() {
+        for ms in [
+            -1.0,
+            0.5,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            9_007_199_254_740_992.0,
+        ] {
+            let err = transport_config(Some(ms), None).unwrap_err();
+            assert_eq!(err.status, Status::InvalidArg);
+            assert!(err.reason.starts_with("idleTimeout "), "{}", err.reason);
+            let err = transport_config(None, Some(ms)).unwrap_err();
+            assert!(
+                err.reason.starts_with("keepAliveInterval "),
+                "{}",
+                err.reason
+            );
+        }
+    }
+
+    #[test]
+    fn client_rejects_conflicting_verification() {
+        // A present hash list pins, even when empty, so it cannot fall back to system roots.
+        for hashes in [vec![], vec![vec![0; 32].into()]] {
+            let err = NapiClient::with_options(NapiClientOptions {
+                server_certificate_disable_verify: Some(true),
+                server_certificate_hashes: Some(hashes),
+                ..Default::default()
+            })
+            .err()
+            .unwrap();
+            assert!(err.reason.contains("cannot be used together"));
+        }
+    }
+
+    #[test]
+    fn client_and_server_reject_invalid_transport_options() {
+        let err = NapiClient::with_options(NapiClientOptions {
+            idle_timeout: Some(-1.0),
+            ..Default::default()
+        })
+        .err()
+        .unwrap();
+        assert!(err.reason.starts_with("idleTimeout "));
+        let err = NapiServer::bind_with_options(
+            "127.0.0.1:0".into(),
+            Vec::new().into(),
+            Vec::new().into(),
+            NapiServerOptions {
+                keep_alive_interval: Some(f64::NAN),
+                ..Default::default()
+            },
+        )
+        .err()
+        .unwrap();
+        assert!(err.reason.starts_with("keepAliveInterval "));
+    }
+}
+
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+    use std::{
+        future::Future,
+        sync::atomic::{AtomicBool, Ordering},
+        task::{Context, Wake, Waker},
+    };
+
+    struct WakeFlag(AtomicBool);
+
+    impl Wake for WakeFlag {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn bind() -> NapiServer {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let key =
+            PrivateKeyDer::from_pem_slice(cert.signing_key.serialize_pem().as_bytes()).unwrap();
+        let server = web_transport_quinn::ServerBuilder::new()
+            .with_addr("127.0.0.1:0".parse().unwrap())
+            .with_certificate(vec![cert.cert.der().clone()], key)
+            .unwrap();
+        NapiServer {
+            inner: Arc::new(ServerState {
+                server: Mutex::new(Some(server)),
+                closed: watch::channel(false).0,
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn close_wakes_pending_and_queued_accepts() {
+        let server = bind();
+        let wake = Arc::new(WakeFlag(AtomicBool::new(false)));
+        let waker = Waker::from(wake.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut pending = std::pin::pin!(server.accept());
+        let mut queued = std::pin::pin!(server.accept());
+
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        // Prove that accept is suspended in native code holding the server, without a sleep.
+        assert!(server.inner.server.try_lock().is_err());
+        assert!(queued.as_mut().poll(&mut cx).is_pending());
+        wake.0.store(false, Ordering::SeqCst);
+
+        server.close();
+        server.close();
+        assert!(wake.0.load(Ordering::SeqCst));
+        let (pending, queued) = tokio::join!(pending, queued);
+        assert!(pending.unwrap().is_none());
+        assert!(queued.unwrap().is_none());
+        assert!(server.inner.server.try_lock().unwrap().is_none());
+        assert!(server.accept().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn close_drops_an_idle_server() {
+        let server = bind();
+        server.close();
+        assert!(server.inner.server.try_lock().unwrap().is_none());
+        assert!(server.accept().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn close_drops_server_when_a_request_is_already_ready() {
+        let server = bind();
+        let mut guard = server.inner.server.lock().await;
+        let backend = guard.as_mut().unwrap();
+        let url: url::Url = format!("https://{}", backend.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let client = web_transport_quinn::ClientBuilder::new()
+            .dangerous()
+            .with_no_certificate_verification()
+            .unwrap();
+        let connecting = tokio::spawn(async move { client.connect(url).await });
+        let request = backend.accept().await.unwrap();
+
+        // Reproduce close losing try_lock after accept has already selected a ready request.
+        server.close();
+        assert!(server.inner.server.try_lock().is_err());
+        assert!(server
+            .inner
+            .finish_accept(guard, Some(request))
+            .await
+            .is_none());
+        assert!(server.inner.server.try_lock().unwrap().is_none());
+        assert!(connecting.await.unwrap().is_err());
     }
 }
 
@@ -252,7 +614,7 @@ impl NapiRequest {
             .map_err(|e| Error::from_reason(e.to_string()))?;
         Ok(NapiSession {
             inner: session.clone(),
-            closed: Arc::new(Mutex::new(None)),
+            closed: Arc::new(std::sync::Mutex::new(None)),
         })
     }
 
@@ -275,12 +637,12 @@ impl NapiRequest {
     }
 }
 
-/// An established WebTransport session.
+/// An established WebTransport session; call close explicitly because pending async methods own handles.
 #[napi]
 pub struct NapiSession {
     inner: web_transport_quinn::Session,
-    // Cache the closed future result so multiple callers can await it.
-    closed: Arc<Mutex<Option<NapiCloseInfo>>>,
+    // The backend reports local closes as LocallyClosed, without their application details.
+    closed: Arc<std::sync::Mutex<Option<NapiCloseInfo>>>,
 }
 
 /// Info about why a session was closed, matching W3C WebTransportCloseInfo.
@@ -334,9 +696,7 @@ impl NapiSession {
             .accept_uni()
             .await
             .map_err(|e| Error::from_reason(e.to_string()))?;
-        Ok(NapiRecvStream {
-            inner: Arc::new(Mutex::new(recv)),
-        })
+        Ok(NapiRecvStream::new(recv))
     }
 
     /// Accept an incoming bidirectional stream.
@@ -351,9 +711,7 @@ impl NapiSession {
             send: Some(NapiSendStream {
                 inner: Arc::new(Mutex::new(send)),
             }),
-            recv: Some(NapiRecvStream {
-                inner: Arc::new(Mutex::new(recv)),
-            }),
+            recv: Some(NapiRecvStream::new(recv)),
         })
     }
 
@@ -382,9 +740,7 @@ impl NapiSession {
             send: Some(NapiSendStream {
                 inner: Arc::new(Mutex::new(send)),
             }),
-            recv: Some(NapiRecvStream {
-                inner: Arc::new(Mutex::new(recv)),
-            }),
+            recv: Some(NapiRecvStream::new(recv)),
         })
     }
 
@@ -419,36 +775,28 @@ impl NapiSession {
     #[napi]
     pub fn close(&self, code: u32, reason: String) {
         within_runtime_if_available(|| {
+            let mut closed = self.closed.lock().unwrap();
+            if closed.is_none() && self.inner.close_reason().is_none() {
+                *closed = Some(NapiCloseInfo {
+                    close_code: code,
+                    reason: reason.clone(),
+                });
+            }
             self.inner.close(code, reason.as_bytes());
         });
     }
 
-    /// Wait for the session to close, returning close info matching W3C WebTransportCloseInfo.
+    /// Wait for normal closure with its application details, or reject on a connection failure.
     #[napi]
     pub async fn closed(&self) -> Result<NapiCloseInfo> {
-        // Own the session handle and the cache for the duration of the future
-        // (see module note).
+        // Own both handles for the duration of the future (see module note).
         let session = self.inner.clone();
         let cache = self.closed.clone();
-
-        // Check if we already have a cached result.
-        {
-            let cached = cache.lock().await;
-            if let Some(info) = cached.as_ref() {
-                return Ok(info.clone());
-            }
-        }
-
         let err = session.closed().await;
-        let info = session_error_to_close_info(&err);
-
-        // Cache the result.
-        {
-            let mut cached = cache.lock().await;
-            *cached = Some(info.clone());
-        }
-
-        Ok(info)
+        // Only LocallyClosed uses these details. A peer close or connection failure can
+        // win the backend's first-close race before the native connection is closed.
+        let local = cache.lock().unwrap().clone();
+        session_error_to_close_info(&err, local)
     }
 }
 
@@ -570,20 +918,78 @@ impl NapiSendClosed {
 #[napi]
 pub struct NapiRecvStream {
     inner: Arc<Mutex<web_transport_quinn::RecvStream>>,
+    // Signal cancellation before stop waits for the receive-stream mutex.
+    stopped: watch::Sender<bool>,
+}
+
+impl NapiRecvStream {
+    fn new(recv: web_transport_quinn::RecvStream) -> Self {
+        let (stopped, _) = watch::channel(false);
+        Self {
+            inner: Arc::new(Mutex::new(recv)),
+            stopped,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use web_transport_quinn::{quinn::ConnectionError, SessionError, WebTransportError};
+
+    #[test]
+    fn backend_close_wins_over_a_racing_local_request() {
+        let local = || {
+            Some(NapiCloseInfo {
+                close_code: 42,
+                reason: "local".into(),
+            })
+        };
+        let peer = SessionError::WebTransportError(WebTransportError::Closed(7, "peer".into()));
+        let info = session_error_to_close_info(&peer, local()).unwrap();
+        assert_eq!((info.close_code, info.reason.as_str()), (7, "peer"));
+        assert!(session_error_to_close_info(
+            &SessionError::ConnectionError(ConnectionError::TimedOut),
+            local()
+        )
+        .is_err());
+        let info = session_error_to_close_info(
+            &SessionError::ConnectionError(ConnectionError::LocallyClosed),
+            local(),
+        )
+        .unwrap();
+        assert_eq!((info.close_code, info.reason.as_str()), (42, "local"));
+        // A backend/endpoint teardown without Session.close() is a session failure,
+        // rather than an application close whose details we can report.
+        assert!(session_error_to_close_info(
+            &SessionError::ConnectionError(ConnectionError::LocallyClosed),
+            None
+        )
+        .is_err());
+    }
 }
 
 #[napi]
 impl NapiRecvStream {
     /// Read up to `max_size` bytes from the stream. Returns null on FIN, or the error if the
-    /// peer reset the stream or the session failed.
+    /// peer reset the stream or the session failed. Local cancellation rejects the read.
     #[napi]
     pub async fn read(&self, max_size: u32) -> Result<Option<Either<Buffer, NapiStreamError>>> {
         use web_transport_quinn::ReadError;
 
-        // Own the shared stream for the duration of the future (see module note).
+        // Own the shared stream and cancellation receiver for the future (see module note).
         let inner = self.inner.clone();
+        let mut stopped = self.stopped.subscribe();
         let mut stream = inner.lock().await;
-        let err = match stream.read_chunk(max_size as usize, true).await {
+        if *stopped.borrow() {
+            return Err(Error::from_reason(ReadError::ClosedStream.to_string()));
+        }
+        let result = tokio::select! {
+            biased;
+            _ = stopped.changed() => return Err(Error::from_reason(ReadError::ClosedStream.to_string())),
+            result = stream.read_chunk(max_size as usize, true) => result,
+        };
+        let err = match result {
             Ok(chunk) => {
                 return Ok(chunk.map(|chunk| Either::A(Buffer::from(chunk.bytes.to_vec()))))
             }
@@ -599,13 +1005,14 @@ impl NapiRecvStream {
         Ok(Some(Either::B(err)))
     }
 
-    /// Tell the peer to stop sending with the given error code.
+    /// Tell the peer to stop sending with the given code; an already terminal stream is a no-op.
     #[napi]
     pub async fn stop(&self, code: u32) -> Result<()> {
         let inner = self.inner.clone();
+        self.stopped.send_replace(true);
         let mut stream = inner.lock().await;
-        stream
-            .stop(code)
-            .map_err(|e| Error::from_reason(e.to_string()))
+        // ClosedStream only means FIN, reset, or an earlier stop already made this terminal.
+        let _ = stream.stop(code);
+        Ok(())
     }
 }

@@ -264,7 +264,11 @@ class RecvStream:
 
 
 class Session:
-    """An established WebTransport session."""
+    """An established WebTransport session.
+
+    Keep the Session alive while using its streams: stream objects do not retain
+    it, and releasing the final Session reference closes the connection.
+    """
 
     def __init__(self, inner: _uniffi.Session) -> None:
         self._inner = inner
@@ -441,9 +445,26 @@ class SessionRequest:
             raise  # unreachable
         return Session(sess)
 
-    async def reject(self, status_code: int = 404) -> None:
+    async def reject(
+        self,
+        status_code: int = 404,
+        *,
+        headers: list[tuple[str, bytes]] | None = None,
+        protocol: str | None = None,
+    ) -> None:
+        """Reject with repeated headers and an optional protocol offered by the peer.
+
+        Waits for delivery or peer termination; cancel for an application deadline.
+        """
         try:
-            await self._inner.reject(status_code)
+            await self._inner.reject(
+                status_code,
+                [
+                    _uniffi.HttpHeader(name=name, value=value)
+                    for name, value in headers or ()
+                ],
+                protocol,
+            )
         except _UniffiError as e:
             reraise(e)
 

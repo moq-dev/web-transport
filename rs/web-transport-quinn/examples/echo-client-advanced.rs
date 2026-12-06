@@ -1,8 +1,8 @@
-use std::{fs, io, path, sync::Arc};
+use std::{path, sync::Arc};
 
 use anyhow::Context;
 use clap::Parser;
-use rustls::pki_types::CertificateDer;
+use rustls::pki_types::{pem::PemObject, CertificateDer};
 use url::Url;
 
 #[derive(Parser, Debug)]
@@ -29,10 +29,8 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     // Read the PEM certificate chain
-    let chain = fs::File::open(args.tls_cert).context("failed to open cert file")?;
-    let mut chain = io::BufReader::new(chain);
-
-    let chain: Vec<CertificateDer> = rustls_pemfile::certs(&mut chain)
+    let chain: Vec<CertificateDer> = CertificateDer::pem_file_iter(args.tls_cert)
+        .context("failed to open cert file")?
         .collect::<Result<_, _>>()
         .context("failed to load certs")?;
 
@@ -44,18 +42,17 @@ async fn main() -> anyhow::Result<()> {
     // Standard quinn setup, accepting only the given certificate.
     // You should use system roots in production.
     let mut config = rustls::ClientConfig::builder_with_provider(
-        web_transport_quinn::crypto::default_provider(),
+        web_transport_quinn::crypto::default_provider()?,
     )
     .with_protocol_versions(&[&rustls::version::TLS13])?
     .with_root_certificates(roots)
     .with_no_client_auth();
     config.alpn_protocols = vec![web_transport_quinn::ALPN.as_bytes().to_vec()]; // this one is important
 
-    let config: quinn::crypto::rustls::QuicClientConfig = config.try_into()?;
+    let config: web_transport_quinn::crypto::QuicClientConfig = config.try_into()?;
     let config = quinn::ClientConfig::new(Arc::new(config));
 
-    let client = quinn::Endpoint::client("[::]:0".parse()?)?;
-    let client = web_transport_quinn::Client::new(client, config);
+    let client = web_transport_quinn::Client::from(config);
 
     // Connect to the given URL.
     tracing::info!(host = ?args.url.host_str(), path = args.url.path(), "connecting");

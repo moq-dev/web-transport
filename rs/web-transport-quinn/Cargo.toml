@@ -5,7 +5,7 @@ authors = ["Luke Curley"]
 repository = "https://github.com/moq-dev/web-transport"
 license = "MIT OR Apache-2.0"
 
-version = "0.13.6"
+version = "0.14.0"
 edition = "2021"
 
 keywords = ["quic", "http3", "webtransport"]
@@ -15,9 +15,6 @@ categories = ["network-programming", "web-programming"]
 all-features = true
 
 [features]
-default = ["aws-lc-rs"]
-aws-lc-rs = ["quinn/rustls-aws-lc-rs", "rustls/aws-lc-rs"]
-ring = ["quinn/rustls-ring", "rustls/ring"]
 # Unlocks `quinn::TransportConfig::qlog_stream` and `quinn::QlogConfig`, which this
 # crate re-exports but cannot enable on a caller's behalf.
 qlog = ["quinn/qlog"]
@@ -29,16 +26,20 @@ http = "1"
 kio = "0.6.2"
 
 quinn = { version = "0.11", default-features = false, features = [
-    "platform-verifier",
     "runtime-tokio",
     "bloom",
 ] }
+
+quinn-proto = { version = "0.11.19", default-features = false }
+rind = "0.3.2"
+rind-rustls = "0.23"
 
 rustls = { version = "0.23", default-features = false, features = [
     "logging",
     "std",
 ] }
-rustls-native-certs = "0.8"
+rustls-platform-verifier = "0.7"
+socket2 = "0.6"
 thiserror = "2"
 
 tokio = { version = "1", default-features = false, features = [
@@ -50,11 +51,16 @@ url = "2"
 web-transport-proto = { workspace = true }
 web-transport-trait = { workspace = true }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# Must be the `jni` version rustls-platform-verifier uses, so both see one VM
+# singleton; see `src/android.rs`.
+jni = { version = "0.22", default-features = false }
+
 [dev-dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+quinn = { version = "0.11", default-features = false, features = ["rustls-aws-lc-rs"] }
 rcgen = "0.14"
-rustls-pemfile = "2"
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["full", "test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"

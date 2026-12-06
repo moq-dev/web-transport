@@ -1,9 +1,11 @@
 # web-transport-rs
 
 [![PyPI](https://img.shields.io/pypi/v/web-transport-rs)](https://pypi.org/project/web-transport-rs/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/moq-dev/web-transport/blob/main/LICENSE-MIT)
 
 Python bindings for [web-transport-quinn](https://docs.rs/web-transport-quinn/) — a pure-Rust WebTransport library built on QUIC.
+
+See the [package and backend selection guide](https://github.com/moq-dev/web-transport/blob/main/PACKAGE-SELECTION.md) for alternatives and integration boundaries.
 
 ## Features
 
@@ -73,7 +75,28 @@ async def main():
 asyncio.run(main())
 ```
 
+## Certificate verification
+
+Without `server_certificate_hashes` or `no_cert_verification`, `Client()` verifies
+servers with the operating system's trust store through
+[rustls-platform-verifier](https://github.com/rustls/rustls-platform-verifier):
+the Security framework on macOS, CryptoAPI on Windows, and the system CA bundle on
+Linux. Construction fails on Linux when no system CA certificate can be loaded.
+
+## Session lifetime
+
+Keep the Session object alive while using its streams. Streams do not retain the Session: releasing the final Session reference closes the connection, even if stream objects remain. A helper that returns streams must also return or retain their Session. An explicit close already underway keeps its bounded graceful close after the Session is released; awaiting closure lets it finish, but timeout or cancellation can prevent capsule delivery.
+
 ## API overview
+
+Reject with ordinary response headers, retaining repeated values:
+
+```python
+await request.reject(403, headers=[("set-cookie", b"a=1"), ("set-cookie", b"b=2")])
+```
+
+`reject` also accepts keyword-only `protocol` when the peer offered a subprotocol.
+Malformed or reserved generic fields raise `ValueError` before consuming the request.
 
 | Name | Description |
 |---|---|
@@ -88,7 +111,7 @@ asyncio.run(main())
 
 `Server` and `Client` accept DER-encoded `bytes` for certificates and keys, so you can use any TLS library (e.g. [`cryptography`](https://cryptography.io/)) to generate or load them.
 
-All exceptions inherit from `web_transport.WebTransportError`. See the [typed Python wrapper](python/web_transport/__init__.py) for the full API reference.
+All exceptions inherit from `web_transport.WebTransportError`. See the [typed Python wrapper](https://github.com/moq-dev/web-transport/blob/main/py/web-transport/python/web_transport/__init__.py) for the full API reference.
 
 ## Certificate pinning
 
@@ -134,6 +157,14 @@ test runs for 60 seconds. The temporary environment and wheel are removed
 on exit, and browser fixtures close their processes. Cargo and browser download
 caches remain available for subsequent runs.
 
+Arguments are passed to pytest, and test paths are relative to `py/web-transport`.
+To repeat one test until it fails (a warm rebuild takes seconds):
+
+```bash
+until ! nix develop --command ./py/web-transport/test-wheel.sh \
+    tests/browser_interop/test_error_propagation.py::test_server_close_all_connections; do :; done
+```
+
 For editable development:
 
 ```bash
@@ -146,3 +177,30 @@ uv run pytest
 ## License
 
 MIT OR Apache-2.0
+
+## Rejection diagnostics
+
+`SessionRejected` exposes `status_code`, `protocol`, and
+`headers: list[tuple[str, bytes]]`. The list preserves repeated field names;
+convert it to a dictionary only when losing repeated values is acceptable.
+
+```python
+try:
+    session = await client.connect(url)
+except web_transport.SessionRejected as error:
+    print(error.status_code)
+    for name, value in error.headers:
+        if name == "www-authenticate":
+            print(value.decode("ascii"))
+```
+
+Rebuild the wheel when updating the UniFFI native library; the generated
+rejection error now carries protocol and header fields.
+
+## Native crypto
+
+The native Quinn backend uses rind through rind-rustls, with an installed process-wide
+rustls provider taking precedence. Endpoint keys and Retry integrity always use rind.
+Native builds support x86_64, aarch64 and 32-bit ARM; constructing a client or server
+returns an error if the CPU lacks a required feature. This also applies with another
+TLS provider installed. The native dependency graph no longer builds ring or aws-lc-rs.

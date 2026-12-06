@@ -195,52 +195,56 @@ impl Session {
         error: Arc<OnceLock<SessionError>>,
     ) {
         let close_info = Self::read_capsules(recv).await;
-        let code = close_info.as_ref().map_or(0, |(c, _)| *c);
-
-        let http3_code: noq::VarInt = web_transport_proto::error_to_http3(code)
-            .try_into()
-            .unwrap();
-
-        // Try to record the remote close error. If close() already set
-        // the error, it owns the connection teardown, so we bail out.
         match close_info {
-            Some((code, reason)) => {
+            Ok((code, reason)) => {
                 let err = WebTransportError::Closed(code, reason.clone());
                 if error.set(err.into()).is_err() {
                     return;
                 }
-                conn.close(http3_code, reason.as_bytes());
+                if conn.close_reason().is_none() {
+                    conn.close(
+                        web_transport_proto::error_to_http3(code)
+                            .try_into()
+                            .unwrap(),
+                        reason.as_bytes(),
+                    );
+                }
             }
-            None => {
-                let err = noq::ConnectionError::LocallyClosed.into();
+            Err(cause) => {
+                let err = conn.close_reason().map(Into::into).unwrap_or_else(|| {
+                    SessionError::WebTransportError(WebTransportError::CapsuleError(
+                        cause.to_string(),
+                    ))
+                });
                 if error.set(err).is_err() {
                     return;
                 }
-                conn.close(http3_code, b"");
+                if conn.close_reason().is_none() {
+                    // H3_MESSAGE_ERROR: the CONNECT stream did not contain valid capsules.
+                    conn.close(0x10eu32.into(), b"invalid CONNECT capsule stream");
+                }
             }
         };
     }
 
     // Keep reading capsules from the CONNECT recv stream until it's closed.
-    // Returns Some((code, reason)) if a CloseWebTransportSession capsule was received,
-    // or None if the stream closed without a capsule.
-    async fn read_capsules(recv: noq::RecvStream) -> Option<(u32, String)> {
+    // A clean FIN without a close capsule is the default successful close.
+    async fn read_capsules(
+        recv: noq::RecvStream,
+    ) -> Result<(u32, String), web_transport_proto::CapsuleError> {
         let mut reader = web_transport_proto::Http3CapsuleReader::new(recv);
         loop {
             match reader.read().await {
                 Ok(Some(web_transport_proto::Capsule::CloseWebTransportSession {
                     code,
                     reason,
-                })) => return Some((code, reason)),
+                })) => return Ok((code, reason)),
                 Ok(Some(web_transport_proto::Capsule::Grease { .. })) => {}
                 Ok(Some(web_transport_proto::Capsule::Unknown { typ, payload })) => {
                     tracing::warn!(%typ, size = payload.len(), "unknown capsule");
                 }
-                Ok(None) => return None,
-                Err(e) => {
-                    tracing::warn!(?e, "failed to read capsule");
-                    return None;
-                }
+                Ok(None) => return Ok((0, String::new())),
+                Err(e) => return Err(e),
             }
         }
     }
@@ -280,7 +284,7 @@ impl Session {
                 .accept_uni()
                 .await
                 .map_err(|e| self.map_error(e))?;
-            Ok(RecvStream::new(recv, self.error.clone()))
+            Ok(RecvStream::new(recv, self.error.clone(), true))
         }
     }
 
@@ -293,8 +297,8 @@ impl Session {
         } else {
             let (send, recv) = self.conn.accept_bi().await.map_err(|e| self.map_error(e))?;
             Ok((
-                SendStream::new(send, self.error.clone()),
-                RecvStream::new(recv, self.error.clone()),
+                SendStream::new(send, self.error.clone(), self.session_id.is_none()),
+                RecvStream::new(recv, self.error.clone(), true),
             ))
         }
     }
@@ -313,7 +317,11 @@ impl Session {
 
         // Reset the stream priority back to the default of 0.
         send.set_priority(0).ok();
-        Ok(SendStream::new(send, self.error.clone()))
+        Ok(SendStream::new(
+            send,
+            self.error.clone(),
+            self.session_id.is_none(),
+        ))
     }
 
     /// Open a new bidirectional stream. See [`noq::Connection::open_bi`].
@@ -331,8 +339,8 @@ impl Session {
         // Reset the stream priority back to the default of 0.
         send.set_priority(0).ok();
         Ok((
-            SendStream::new(send, self.error.clone()),
-            RecvStream::new(recv, self.error.clone()),
+            SendStream::new(send, self.error.clone(), self.session_id.is_none()),
+            RecvStream::new(recv, self.error.clone(), self.session_id.is_none()),
         ))
     }
 
@@ -452,6 +460,11 @@ impl Session {
         // Record the local close error. First writer wins — if the background
         // task already set a remote close error, or close() was already called,
         // this is a no-op.
+        if let Some(err) = self.conn.close_reason() {
+            // A capsule task may not have observed it yet; preserve the first reason.
+            let _ = self.error.set(self.map_error(err));
+            return;
+        }
         let err = SessionError::ConnectionError(noq::ConnectionError::LocallyClosed);
         if self.error.set(err).is_err() {
             return;
@@ -901,7 +914,7 @@ impl SessionAccept {
             // Decide if we keep looping based on the type.
             match typ {
                 StreamUni::WEBTRANSPORT => {
-                    let recv = RecvStream::new(recv, self.error.clone());
+                    let recv = RecvStream::new(recv, self.error.clone(), false);
                     return Poll::Ready(Ok(recv));
                 }
                 StreamUni::QPACK_DECODER => {
@@ -981,8 +994,8 @@ impl SessionAccept {
 
             if let Some((send, recv)) = res {
                 // Wrap the streams in our own types for correct error codes.
-                let send = SendStream::new(send, self.error.clone());
-                let recv = RecvStream::new(recv, self.error.clone());
+                let send = SendStream::new(send, self.error.clone(), false);
+                let recv = RecvStream::new(recv, self.error.clone(), false);
                 return Poll::Ready(Ok((send, recv)));
             }
 
@@ -1186,18 +1199,14 @@ mod tests {
             &signing_key,
         )));
 
-        let provider = crate::crypto::default_provider().unwrap();
+        let provider = crate::crypto::default_provider();
         let tls = rustls::ServerConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![cert.der().clone()], key)
             .unwrap();
-        let crypto = noq::crypto::rustls::QuicServerConfig::with_initial(
-            Arc::new(tls),
-            crate::crypto::initial_suite().unwrap(),
-        )
-        .unwrap();
+        let crypto = noq::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
         let mut server_config = crate::crypto::server_config(Arc::new(crypto)).unwrap();
         server_config.transport_config(Arc::new(peer_transport));
         let server = crate::endpoint(
@@ -1214,11 +1223,7 @@ mod tests {
             .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
-        let crypto = noq::crypto::rustls::QuicClientConfig::with_initial(
-            Arc::new(tls),
-            crate::crypto::initial_suite().unwrap(),
-        )
-        .unwrap();
+        let crypto = noq::crypto::rustls::QuicClientConfig::try_from(tls).unwrap();
         let mut client_config = noq::ClientConfig::new(Arc::new(crypto));
         client_config.transport_config(Arc::new(transport));
         let client = crate::endpoint(
@@ -1242,6 +1247,141 @@ mod tests {
         let (client_conn, server_conn) = tokio::join!(async { connecting.await.unwrap() }, accept);
 
         (client_conn, server_conn)
+    }
+
+    #[tokio::test]
+    async fn clean_connect_fin_is_a_default_close() {
+        let (client, peer, _endpoints) = pair().await;
+        let (mut send, recv) = client.open_bi().await.unwrap();
+        send.write_all(b"connect").await.unwrap();
+        let (mut peer_send, _peer_recv) = peer.accept_bi().await.unwrap();
+        peer_send.finish().unwrap();
+        let error = Arc::new(OnceLock::new());
+        Session::run_recv(client, recv, error.clone()).await;
+        assert!(matches!(
+            error.get(),
+            Some(SessionError::WebTransportError(WebTransportError::Closed(0, reason)))
+                if reason.is_empty()
+        ));
+    }
+
+    #[tokio::test]
+    async fn truncated_connect_data_is_a_capsule_error() {
+        let (client, peer, _endpoints) = pair().await;
+        let (mut send, recv) = client.open_bi().await.unwrap();
+        send.write_all(b"connect").await.unwrap();
+        let (mut peer_send, _peer_recv) = peer.accept_bi().await.unwrap();
+        // DATA frame type, missing the frame length.
+        peer_send.write_all(&[0]).await.unwrap();
+        peer_send.finish().unwrap();
+        let error = Arc::new(OnceLock::new());
+        Session::run_recv(client, recv, error.clone()).await;
+        assert!(matches!(
+            error.get(),
+            Some(SessionError::WebTransportError(
+                WebTransportError::CapsuleError(_)
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn failed_connect_stream_preserves_the_connection_failure() {
+        let (client, peer, _endpoints) = pair().await;
+        let (mut send, recv) = client.open_bi().await.unwrap();
+        send.write_all(b"connect").await.unwrap();
+        let _connect = peer.accept_bi().await.unwrap();
+        peer.close(0u32.into(), b"failure");
+        client.closed().await;
+        let error = Arc::new(OnceLock::new());
+        Session::run_recv(client, recv, error.clone()).await;
+        assert!(matches!(
+            error.get(),
+            Some(SessionError::ConnectionError(noq::ConnectionError::ApplicationClosed(close)))
+                if close.error_code.into_inner() == 0 && close.reason == b"failure"[..]
+        ));
+    }
+
+    #[tokio::test]
+    async fn local_close_preserves_a_native_failure_before_the_capsule_reader_runs() {
+        let (session, peer, _connect, _settings, _endpoints) = http3_pair().await;
+        session._owner.reader.as_ref().unwrap().abort();
+        peer.close(0u32.into(), b"failure");
+        session.conn.closed().await;
+        session.close(7, b"local");
+        assert!(matches!(
+            session.closed().await,
+            SessionError::ConnectionError(noq::ConnectionError::ApplicationClosed(close))
+                if close.error_code.into_inner() == 0 && close.reason == b"failure"[..]
+        ));
+    }
+
+    #[tokio::test]
+    async fn raw_stream_codes_round_trip() {
+        let (client, peer, _endpoints) = pair().await;
+        let client = Session::raw(client);
+        let peer = Session::raw(peer);
+        let mut send = client.open_uni().await.unwrap();
+        send.write_all(b"data").await.unwrap();
+        let mut recv = peer.accept_uni().await.unwrap();
+        recv.stop(17).unwrap();
+        assert_eq!(send.stopped().await.unwrap(), Some(17));
+        assert!(matches!(
+            send.write_all(b"more").await,
+            Err(crate::WriteError::Stopped(17))
+        ));
+
+        let mut send = client.open_uni().await.unwrap();
+        send.write_all(b"data").await.unwrap();
+        let mut recv = peer.accept_uni().await.unwrap();
+        let mut buf = [0; 4];
+        recv.read_exact(&mut buf).await.unwrap();
+        send.reset(7).unwrap();
+        assert!(matches!(
+            recv.read(&mut buf).await,
+            Err(crate::ReadError::Reset(7))
+        ));
+    }
+
+    #[tokio::test]
+    async fn receive_stop_uses_the_session_code_space() {
+        for raw in [false, true] {
+            let (client, peer, _endpoints) = pair().await;
+            let mut send = client.open_uni().await.unwrap();
+            send.write_all(b"data").await.unwrap();
+            let recv = peer.accept_uni().await.unwrap();
+            let mut recv = RecvStream::new(recv, Arc::new(OnceLock::new()), raw);
+            recv.stop(17).unwrap();
+            let code = if raw {
+                17
+            } else {
+                web_transport_proto::error_to_http3(17)
+            };
+            assert_eq!(
+                send.stopped().await.unwrap(),
+                Some(code.try_into().unwrap())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn receive_drop_uses_the_session_code_space() {
+        for raw in [false, true] {
+            let (client, peer, _endpoints) = pair().await;
+            let mut send = client.open_uni().await.unwrap();
+            send.write_all(b"data").await.unwrap();
+            let recv = peer.accept_uni().await.unwrap();
+            let recv = RecvStream::new(recv, Arc::new(OnceLock::new()), raw);
+            drop(recv);
+            let code = if raw {
+                0
+            } else {
+                web_transport_proto::error_to_http3(0)
+            };
+            assert_eq!(
+                send.stopped().await.unwrap(),
+                Some(code.try_into().unwrap())
+            );
+        }
     }
 
     async fn http3_pair() -> (

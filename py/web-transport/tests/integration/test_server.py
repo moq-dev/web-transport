@@ -30,7 +30,8 @@ async def test_server_async_iterator(self_signed_cert, cert_hash):
         async def iterate():
             async for request in server:
                 requests.append(request)
-                await request.accept()
+                session = await request.accept()
+                await session.wait_closed()
 
         async def connect_and_close():
             async with web_transport.Client(
@@ -94,7 +95,9 @@ async def test_reject_session_request(self_signed_cert, cert_hash):
         async def server_task():
             request = await server.accept()
             assert request is not None
-            await request.reject(403)
+            await request.reject(
+                403, headers=[("set-cookie", b"a=1"), ("set-cookie", b"b=2")]
+            )
 
         async def client_task():
             async with web_transport.Client(
@@ -103,6 +106,11 @@ async def test_reject_session_request(self_signed_cert, cert_hash):
                 with pytest.raises(web_transport.SessionRejected) as exc_info:
                     await client.connect(f"https://[::1]:{port}")
                 assert exc_info.value.status_code == 403
+                assert exc_info.value.protocol is None
+                assert exc_info.value.headers == [
+                    ("set-cookie", b"a=1"),
+                    ("set-cookie", b"b=2"),
+                ]
 
         await asyncio.gather(
             asyncio.create_task(server_task()),
@@ -140,6 +148,47 @@ async def test_reject_with_default_status(self_signed_cert, cert_hash):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"headers": [("bad name", b"x")]},
+        {"headers": [("x-test", b"bad\x00value")]},
+        {"headers": [("x-test", "café".encode())]},
+        {"headers": [("wt-protocol", b'"moq"')]},
+        {"headers": [("sec-webtransport-http3-draft", b"draft02")]},
+        {"headers": [("x-test", b" leading")]},
+        {"protocol": "not-offered"},
+    ],
+)
+async def test_invalid_rejection_arguments_leave_request_usable(
+    self_signed_cert, cert_hash, arguments
+):
+    cert, key = self_signed_cert
+    async with web_transport.Server(
+        certificate_chain=[cert], private_key=key, bind="[::1]:0"
+    ) as server:
+        _, port = server.local_addr
+
+        async def server_task():
+            request = await server.accept()
+            assert request is not None
+            with pytest.raises(ValueError):
+                await request.reject(403, **arguments)
+            await request.reject(403, headers=[("x-reason", b"retry")])
+
+        async def client_task():
+            async with web_transport.Client(
+                server_certificate_hashes=[cert_hash]
+            ) as client:
+                with pytest.raises(web_transport.SessionRejected) as error:
+                    await client.connect(f"https://[::1]:{port}")
+                assert error.value.status_code == 403
+                assert error.value.headers == [("x-reason", b"retry")]
+
+        await asyncio.gather(server_task(), client_task())
+
+
+@pytest.mark.asyncio
 async def test_double_accept_raises(self_signed_cert, cert_hash):
     """accept() twice -> SessionError."""
     cert, key = self_signed_cert
@@ -152,9 +201,10 @@ async def test_double_accept_raises(self_signed_cert, cert_hash):
         async def server_task():
             request = await server.accept()
             assert request is not None
-            await request.accept()
+            session = await request.accept()
             with pytest.raises(web_transport.SessionError, match="already"):
                 await request.accept()
+            session.close()
 
         async def client_task():
             async with web_transport.Client(
@@ -374,20 +424,25 @@ async def test_server_close_propagates_as_application(self_signed_cert, cert_has
     ) as server:
         _, port = server.local_addr
 
+        connected = asyncio.Event()
+
         async def server_task():
             request = await server.accept()
             assert request is not None
-            await request.accept()
-            await asyncio.sleep(0.1)
+            session = await request.accept()
+            await connected.wait()
+            assert session.close_reason is None
             # Close the entire server endpoint (not just the session)
             server.close(42, "shutdown")
             await server.wait_closed()
+            await session.wait_closed()
 
         async def client_task():
             async with web_transport.Client(
                 server_certificate_hashes=[cert_hash]
             ) as client:
                 session = await client.connect(f"https://[::1]:{port}")
+                connected.set()
                 # Endpoint-level close (QUIC CONNECTION_CLOSE) is inherently
                 # racy — the CLOSE frame may not arrive before the connection
                 # drops, so the client may see SessionClosedLocally.
@@ -396,6 +451,7 @@ async def test_server_close_propagates_as_application(self_signed_cert, cert_has
                     pytest.fail("Expected an exception from accept_bi()")
                 except web_transport.SessionClosedByPeer as e:
                     assert e.source == "application"
+                    assert e.reason == "shutdown"
                 except web_transport.SessionClosedLocally:
                     pass
 
@@ -492,6 +548,8 @@ async def test_reload_existing_session_survives(self_signed_cert, cert_hash):
             data = await recv.read()
             async with send:
                 await send.write(data)
+            # Dropping the session closes it, discarding the unread echo.
+            await session.wait_closed()
 
         async def client_task():
             async with web_transport.Client(

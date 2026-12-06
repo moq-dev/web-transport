@@ -1,4 +1,4 @@
-//! Rind endpoint keys and TLS interoperate with an independently configured ring peer.
+//! Rind endpoint keys and TLS interoperate with an independently configured aws-lc-rs peer.
 
 use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 
@@ -22,16 +22,16 @@ fn endpoint(server: Option<noq::ServerConfig>, ours: bool) -> noq::Endpoint {
 
 async fn handshake(ours_server: bool, suite: CipherSuite, retry: bool) {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let mut ours = rind_rustls::default_provider().unwrap();
-    let mut ring = rustls::crypto::ring::default_provider();
-    // Excluding AES-128 from traffic also exercises the separate initial suite.
-    for provider in [&mut ours, &mut ring] {
-        provider.cipher_suites.retain(|s| s.suite() == suite);
+    let mut ours = rind_rustls::default_provider();
+    let mut peer = rustls::crypto::aws_lc_rs::default_provider();
+    // Prefer the suite under test; rustls still needs AES-128-GCM-SHA256 for initial packets.
+    for provider in [&mut ours, &mut peer] {
+        provider.cipher_suites.sort_by_key(|s| s.suite() != suite);
     }
     let (client_provider, server_provider) = if ours_server {
-        (ring, ours)
+        (peer, ours)
     } else {
-        (ours, ring)
+        (ours, peer)
     };
     let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(server_provider))
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -43,27 +43,11 @@ async fn handshake(ours_server: bool, suite: CipherSuite, retry: bool) {
         )
         .unwrap();
     tls.alpn_protocols = vec![b"h3".to_vec()];
-    let server_crypto = if ours_server {
-        noq::crypto::rustls::QuicServerConfig::with_initial(
-            Arc::new(tls),
-            crypto::initial_suite().unwrap(),
-        )
-        .unwrap()
-    } else {
-        noq::crypto::rustls::QuicServerConfig::with_initial(
-            Arc::new(tls),
-            rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256
-                .tls13()
-                .unwrap()
-                .quic_suite()
-                .unwrap(),
-        )
-        .unwrap()
-    };
+    let server_crypto = Arc::new(noq::crypto::rustls::QuicServerConfig::try_from(tls).unwrap());
     let server_config = if ours_server {
-        crypto::server_config(Arc::new(server_crypto)).unwrap()
+        crypto::server_config(server_crypto).unwrap()
     } else {
-        noq::ServerConfig::with_crypto(Arc::new(server_crypto))
+        noq::ServerConfig::with_crypto(server_crypto)
     };
     let server = endpoint(Some(server_config), ours_server);
     let mut roots = rustls::RootCertStore::empty();
@@ -74,17 +58,8 @@ async fn handshake(ours_server: bool, suite: CipherSuite, retry: bool) {
         .with_root_certificates(roots)
         .with_no_client_auth();
     tls.alpn_protocols = vec![b"h3".to_vec()];
-    let initial = if ours_server {
-        rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256
-            .tls13()
-            .unwrap()
-            .quic_suite()
-            .unwrap()
-    } else {
-        crypto::initial_suite().unwrap()
-    };
     let client_config = noq::ClientConfig::new(Arc::new(
-        noq::crypto::rustls::QuicClientConfig::with_initial(Arc::new(tls), initial).unwrap(),
+        noq::crypto::rustls::QuicClientConfig::try_from(tls).unwrap(),
     ));
     let client = endpoint(None, !ours_server);
     let connect = client
@@ -115,7 +90,7 @@ async fn handshake(ours_server: bool, suite: CipherSuite, retry: bool) {
     assert_eq!(exported[0], exported[1]);
     for (sender, receiver) in [(&client_conn, &server_conn), (&server_conn, &client_conn)] {
         let mut send = sender.open_uni().await.unwrap();
-        send.write_all(b"rind and ring").await.unwrap();
+        send.write_all(b"rind and aws-lc-rs").await.unwrap();
         send.finish().unwrap();
         assert_eq!(
             receiver
@@ -125,7 +100,7 @@ async fn handshake(ours_server: bool, suite: CipherSuite, retry: bool) {
                 .read_to_end(64)
                 .await
                 .unwrap(),
-            b"rind and ring"
+            b"rind and aws-lc-rs"
         );
     }
     client.close(0u32.into(), b"done");
@@ -134,7 +109,7 @@ async fn handshake(ours_server: bool, suite: CipherSuite, retry: bool) {
 }
 
 #[tokio::test]
-async fn ring_peer_handshake_and_retry() {
+async fn aws_lc_rs_peer_handshake_and_retry() {
     for suite in [
         CipherSuite::TLS13_AES_128_GCM_SHA256,
         CipherSuite::TLS13_AES_256_GCM_SHA384,
@@ -154,15 +129,15 @@ async fn ring_peer_handshake_and_retry() {
 }
 
 #[test]
-fn reset_hmac_matches_ring_and_rejects_invalid_signatures() {
+fn reset_hmac_matches_aws_lc_rs_and_rejects_invalid_signatures() {
     let secret = [42; 64];
-    let key = crypto::ResetKey::new(&secret).unwrap();
-    let ring_key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret);
+    let key = crypto::ResetKey::new(&secret);
+    let peer_key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, &secret);
     let mut signature = vec![0; key.signature_len()];
     key.sign(b"connection ID", &mut signature);
     assert_eq!(
         signature,
-        ring::hmac::sign(&ring_key, b"connection ID").as_ref()
+        aws_lc_rs::hmac::sign(&peer_key, b"connection ID").as_ref()
     );
     key.verify(b"connection ID", &signature).unwrap();
     assert!(key.verify(b"other ID", &signature).is_err());
@@ -172,28 +147,28 @@ fn reset_hmac_matches_ring_and_rejects_invalid_signatures() {
 }
 
 #[test]
-fn token_encryption_matches_noq_ring_construction_and_authenticates() {
+fn token_encryption_matches_noq_aws_lc_rs_construction_and_authenticates() {
     let secret = [42; 64];
-    let key = crypto::TokenKey::new(&secret).unwrap();
+    let key = crypto::TokenKey::new(&secret);
     let nonce = 0x102030405060708090a0b0c0d0e0f000u128;
-    // Match noq-proto 1.4's HKDF-SHA256 and little-endian 128-bit nonce.
-    let master = ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, &[]).extract(&secret);
+    // Match noq-proto's HKDF-SHA256 and little-endian 128-bit nonce.
+    let master = aws_lc_rs::hkdf::Salt::new(aws_lc_rs::hkdf::HKDF_SHA256, &[]).extract(&secret);
     let nonce_bytes = nonce.to_le_bytes();
     let info = [&nonce_bytes[..]];
     let mut derived = [0; 32];
     master
-        .expand(&info, ring::hkdf::HKDF_SHA256)
+        .expand(&info, aws_lc_rs::hkdf::HKDF_SHA256)
         .unwrap()
         .fill(&mut derived)
         .unwrap();
-    let ring_key = ring::aead::LessSafeKey::new(
-        ring::aead::UnboundKey::new(&ring::aead::AES_256_GCM, &derived).unwrap(),
+    let peer_key = aws_lc_rs::aead::LessSafeKey::new(
+        aws_lc_rs::aead::UnboundKey::new(&aws_lc_rs::aead::AES_256_GCM, &derived).unwrap(),
     );
     let mut expected = b"address and connection ID".to_vec();
-    ring_key
+    peer_key
         .seal_in_place_append_tag(
-            ring::aead::Nonce::assume_unique_for_key([0; 12]),
-            ring::aead::Aad::empty(),
+            aws_lc_rs::aead::Nonce::assume_unique_for_key([0; 12]),
+            aws_lc_rs::aead::Aad::empty(),
             &mut expected,
         )
         .unwrap();
@@ -206,7 +181,6 @@ fn token_encryption_matches_noq_ring_construction_and_authenticates() {
     );
     assert!(key.open(nonce ^ 1, &mut sealed.clone()).is_err());
     assert!(crypto::TokenKey::new(&[43; 64])
-        .unwrap()
         .open(nonce, &mut sealed.clone())
         .is_err());
     for index in [0, sealed.len() - 1] {

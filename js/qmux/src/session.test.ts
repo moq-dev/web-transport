@@ -17,6 +17,8 @@ class FakePeer {
 	static last: FakePeer | undefined;
 
 	readonly url: string;
+	readonly version: Frame.WireFormat;
+	#frameWaiters = new Set<() => void>();
 	readonly opened: Promise<{
 		readable: ReadableStream<Uint8Array | ArrayBuffer | string>;
 		writable: WritableStream<Uint8Array>;
@@ -41,6 +43,14 @@ class FakePeer {
 	constructor(url: string, options?: { protocol?: string }) {
 		const protocol = options?.protocol ?? "qmux-01";
 		this.url = url;
+		this.version =
+			protocol === "webtransport"
+				? "webtransport"
+				: protocol.startsWith("qmux-00")
+					? "qmux-00"
+					: protocol.startsWith("qmux-02")
+						? "qmux-02"
+						: "qmux-01";
 		FakePeer.last = this;
 		const readable = new ReadableStream<Uint8Array | ArrayBuffer | string>({
 			start: (c) => {
@@ -51,6 +61,7 @@ class FakePeer {
 			write: async (chunk) => {
 				await this.#writeBlocked;
 				this.sent.push(chunk);
+				for (const notify of this.#frameWaiters) notify();
 			},
 		});
 		this.opened = Promise.resolve({ readable, writable, protocol, extensions: "" });
@@ -86,7 +97,7 @@ class FakePeer {
 	// --- test controls ---
 	/** Inject a frame as if sent by the peer. */
 	send(frame: Frame.Any) {
-		this.#recv.enqueue(Frame.encode(frame, "qmux-01"));
+		this.#recv.enqueue(Frame.encode(frame, this.version));
 	}
 	/** Inject a raw text frame (invalid for QMux). */
 	sendText(text: string) {
@@ -104,8 +115,26 @@ class FakePeer {
 	}
 	/** All frames the Session has written so far, decoded. */
 	received(): Frame.Any[] {
-		return this.sent.flatMap((b) => Frame.decodeRecord(b));
+		return this.sent.flatMap((b) => {
+			if (Frame.usesRecords(this.version)) return Frame.decodeRecord(b);
+			const frame = Frame.decode(b, this.version);
+			return frame ? [frame] : [];
+		});
 	}
+	/** Wait for observable peer output without timers or fixed microtask drains. */
+	waitForFrame(predicate: (frame: Frame.Any) => boolean): Promise<Frame.Any> {
+		return new Promise((resolve) => {
+			const check = () => {
+				const frame = this.received().find(predicate);
+				if (!frame) return;
+				this.#frameWaiters.delete(check);
+				resolve(frame);
+			};
+			this.#frameWaiters.add(check);
+			check();
+		});
+	}
+
 	has(type: Frame.Any["type"]): boolean {
 		return this.received().some((f) => f.type === type);
 	}
@@ -220,8 +249,12 @@ function peerParams(overrides: Partial<TransportParams> = {}): TransportParams {
 	};
 }
 
-function connect(config?: Config): { session: Session; peer: FakePeer } {
-	(globalThis as { WebSocketStream?: unknown }).WebSocketStream = FakePeer;
+function connect(config?: Config, version: Frame.WireFormat = "qmux-01"): { session: Session; peer: FakePeer } {
+	(globalThis as { WebSocketStream?: unknown }).WebSocketStream = class extends FakePeer {
+		constructor(url: string) {
+			super(url, { protocol: version });
+		}
+	};
 	// Idle timer off so a stray interval can't interfere with the test.
 	// Bare version ALPNs are offered by default (requireProtocol defaults to false).
 	const session = new Session("https://example/test", {
@@ -530,6 +563,23 @@ describe("Session integration (scripted peer)", () => {
 		session.close();
 	});
 
+	for (const param of ["initialMaxStreamsBidi", "initialMaxStreamsUni"] as const) {
+		test(`${param} above 2^60 closes the session before granting stream credit`, async () => {
+			const { session, peer } = connect();
+			await session.ready;
+			const opening = settleTo<unknown>(
+				param === "initialMaxStreamsBidi"
+					? session.createBidirectionalStream()
+					: session.createUnidirectionalStream(),
+			);
+			peer.send({ type: "transport_parameters", params: peerParams({ [param]: (1n << 60n) + 1n }) });
+
+			expect(await opening).toMatchObject({ message: "initial_max_streams transport parameter exceeds 2^60" });
+			await expectSessionFailure(session);
+			await waitFor(() => sentCloseCode(peer) === 1002);
+		});
+	}
+
 	test("MAX_STREAMS above 2^60 is a connection error", async () => {
 		const { session, peer } = connect();
 		await session.ready;
@@ -551,6 +601,138 @@ describe("Session integration (scripted peer)", () => {
 
 		await expectSessionFailure(session);
 		await waitFor(() => sentCloseCode(peer) === 1002);
+	});
+
+	describe("send-control stream state", () => {
+		for (const version of ["webtransport", "qmux-00", "qmux-01", "qmux-02"] as const) {
+			const controls = (id: Stream.Id): Frame.Any[] => [
+				...(version === "webtransport" ? [] : [{ type: "max_stream_data" as const, id, max: 10n }]),
+				{ type: "stop_sending", id, code: VarInt.from(42) },
+			];
+			for (const isServer of [false, true]) {
+				const setup = async () => {
+					const { session, peer } = isServer ? accept({ protocol: version }) : connect(undefined, version);
+					await session.ready;
+					if (version !== "webtransport")
+						peer.send({
+							type: "transport_parameters",
+							params: peerParams({ initialMaxStreamDataUni: 0n, initialMaxStreamDataBidiRemote: 0n }),
+						});
+					const sync = async (sequence: bigint) => {
+						peer.send({
+							type: "stream",
+							id: Stream.Id.create(sequence, Stream.Dir.Uni, !isServer),
+							data: new Uint8Array(),
+							fin: true,
+						});
+						const incoming = session.incomingUnidirectionalStreams.getReader();
+						const { value } = await incoming.read();
+						incoming.releaseLock();
+						expect(value).toBeDefined();
+						await value?.cancel();
+					};
+					return { session, peer, sync };
+				};
+
+				for (const dir of [Stream.Dir.Uni, Stream.Dir.Bi]) {
+					const open = async (session: Session) =>
+						dir === Stream.Dir.Uni
+							? { writable: await session.createUnidirectionalStream(), readable: undefined }
+							: session.createBidirectionalStream();
+					for (const opened of [0n, 2n]) {
+						for (const index of [opened, opened + 10n]) {
+							for (const frame of controls(Stream.Id.create(index, dir, isServer))) {
+								test(`${version} role=${isServer} dir=${dir} opened=${opened} index=${index} ${frame.type} rejects unopened local stream`, async () => {
+									const { session, peer } = await setup();
+									// The allocation counters are independent in each direction.
+									for (let i = 0; i < 3; i++) {
+										if (dir === Stream.Dir.Uni) await session.createBidirectionalStream();
+										else await session.createUnidirectionalStream();
+									}
+									for (let i = 0n; i < opened; i++) await open(session);
+									peer.send(frame);
+									await expectSessionFailure(session);
+									const close = (await peer.waitForFrame(
+										(f) => f.type === "connection_close",
+									)) as Frame.ConnectionClose;
+									expect(close.code.value).toBe(1002n);
+								});
+							}
+						}
+					}
+
+					test(`${version} role=${isServer} dir=${dir} accepts controls on opened and retired streams`, async () => {
+						const { session, peer, sync } = await setup();
+						const stream = await open(session);
+						const writer = stream.writable.getWriter();
+						const stopped = settleTo(writer.closed);
+						const id = Stream.Id.create(0n, dir, isServer);
+						if (version !== "webtransport") peer.send({ type: "max_stream_data", id, max: 10n });
+						await writer.write(new Uint8Array([1]));
+						peer.send({ type: "stop_sending", id, code: VarInt.from(42) });
+						expect(await stopped).toMatchObject({ streamErrorCode: 42 });
+						await peer.waitForFrame(
+							(f) => f.type === "reset_stream" && f.id.value.value === id.value.value,
+						);
+						if (stream.readable) await stream.readable.cancel();
+						for (const frame of controls(id)) peer.send(frame);
+						await sync(0n);
+						expect(peer.has("connection_close")).toBe(false);
+						session.close();
+					});
+				}
+
+				for (const frame of controls(Stream.Id.create(0n, Stream.Dir.Uni, !isServer))) {
+					test(`${version} role=${isServer} preserves peer bidi controls and rejects receive-only ${frame.type}`, async () => {
+						const { session, peer, sync } = await setup();
+						for (const frame of controls(Stream.Id.create(10n, Stream.Dir.Bi, !isServer))) peer.send(frame);
+						await sync(0n);
+						expect(peer.has("connection_close")).toBe(false);
+						peer.send(frame);
+						await expectSessionFailure(session);
+						const close = (await peer.waitForFrame(
+							(f) => f.type === "connection_close",
+						)) as Frame.ConnectionClose;
+						expect(close.code.value).toBe(1002n);
+					});
+				}
+			}
+		}
+	});
+
+	test("send controls after local or peer close are ignored", async () => {
+		for (const local of [false, true]) {
+			const { session, peer } = connect();
+			await session.ready;
+			peer.send({ type: "transport_parameters", params: peerParams() });
+			await session.createUnidirectionalStream();
+			const errors = spyOn(console, "error");
+			const timers = spyOn(globalThis, "setTimeout");
+			try {
+				const close: Frame.ApplicationClose = {
+					type: "application_close",
+					code: VarInt.from(42),
+					reason: "done",
+				};
+				const frames: Frame.Any[] = [
+					{ type: "stop_sending", id: Stream.Id.create(1n, Stream.Dir.Uni, false), code: VarInt.from(0) },
+					{ type: "stop_sending", id: Stream.Id.create(0n, Stream.Dir.Uni, true), code: VarInt.from(0) },
+					{ type: "max_stream_data", id: Stream.Id.create(1n, Stream.Dir.Bi, false), max: 10n },
+				];
+				if (local) session.close({ closeCode: 42, reason: "done" });
+				const timersBefore = timers.mock.calls.length;
+				const record = (local ? frames : [close, ...frames]).flatMap((f) => [...Frame.encode(f, "qmux-01")]);
+				peer.sendRaw(Uint8Array.from(record));
+				expect(await session.closed).toEqual({ closeCode: 42, reason: "done" });
+				await flushMicrotasks();
+				expect(errors).not.toHaveBeenCalled();
+				expect(timers.mock.calls.length).toBe(timersBefore);
+				expect(peer.has("connection_close")).toBe(false);
+			} finally {
+				errors.mockRestore();
+				timers.mockRestore();
+			}
+		}
 	});
 
 	test("draft-01 tolerates the legacy zero final_size after data", async () => {
@@ -1067,6 +1249,159 @@ describe("Session integration (scripted peer)", () => {
 		peer.send({ type: "stream", id, data: new Uint8Array(), fin: true });
 		await waitFor(() => peer.count("max_streams_uni") === 1);
 		session.close();
+	});
+
+	// RFC 9000 §4.5: every byte up to a stream's final size counts against
+	// MAX_DATA, so a cancelled stream must keep crediting what the peer still
+	// sends until FIN or RESET_STREAM, exactly once.
+	describe("cancelled receive streams return connection credit", () => {
+		/** Every MAX_DATA value the session advertised, in order. */
+		const maxDataSent = (peer: FakePeer) => peer.received().flatMap((f) => (f.type === "max_data" ? [f.max] : []));
+		/** Whether the session has told the peer `id` is stopped. */
+		const stopped = (peer: FakePeer, id: Stream.Id) =>
+			peer.waitForFrame((f) => f.type === "stop_sending" && f.id.value.value === id.value.value);
+		const sync = async (peer: FakePeer, sequence: bigint) => {
+			peer.send({ type: "ping_request", sequence });
+			await peer.waitForFrame((f) => f.type === "ping_response" && f.sequence === sequence);
+		};
+
+		/** Accept the peer's next uni stream and cancel it without reading. */
+		const acceptAndCancel = async (session: Session) => {
+			const acceptor = session.incomingUnidirectionalStreams.getReader();
+			const { value } = await acceptor.read();
+			acceptor.releaseLock();
+			if (!value) throw new Error("expected an incoming stream");
+			await value.cancel();
+		};
+
+		test("late STREAM data after cancel is credited once", async () => {
+			const { session, peer } = connect({ maxData: 100n, maxStreamDataUni: 100n });
+			await session.ready;
+			peer.send({ type: "transport_parameters", params: peerParams() });
+
+			const id = Stream.Id.create(0n, Stream.Dir.Uni, true);
+			peer.send({ type: "stream", id, data: new Uint8Array(10), fin: false });
+			await acceptAndCancel(session);
+			await stopped(peer, id);
+
+			// In flight before the peer saw STOP_SENDING. 70 of 100 consumed crosses
+			// the half-window threshold, so MAX_DATA advances to 70 + 100.
+			peer.send({ type: "stream", id, data: new Uint8Array(60), fin: false });
+			peer.send({ type: "reset_stream", id, code: VarInt.from(0), finalSize: 70n });
+			// Retired: neither may count again.
+			peer.send({ type: "stream", id, data: new Uint8Array(5), fin: false });
+			peer.send({ type: "reset_stream", id, code: VarInt.from(0), finalSize: 70n });
+			await sync(peer, 1n);
+
+			expect(maxDataSent(peer)).toEqual([170n]);
+			expect(peer.has("connection_close")).toBe(false);
+			session.close();
+		});
+
+		test("the RESET_STREAM gap after cancel is credited once", async () => {
+			const { session, peer } = connect({ maxData: 100n, maxStreamDataUni: 100n });
+			await session.ready;
+			peer.send({ type: "transport_parameters", params: peerParams() });
+
+			const id = Stream.Id.create(0n, Stream.Dir.Uni, true);
+			peer.send({ type: "stream", id, data: new Uint8Array(10), fin: false });
+			await acceptAndCancel(session);
+			await stopped(peer, id);
+
+			// 60 bytes the peer sent but we never saw, still charged to MAX_DATA.
+			peer.send({ type: "reset_stream", id, code: VarInt.from(0), finalSize: 70n });
+			peer.send({ type: "reset_stream", id, code: VarInt.from(0), finalSize: 70n });
+			await sync(peer, 1n);
+
+			expect(maxDataSent(peer)).toEqual([170n]);
+			expect(peer.has("connection_close")).toBe(false);
+			session.close();
+		});
+
+		test("a cancelled local bidi stream credits late data and the reset gap", async () => {
+			const { session, peer } = connect({ maxData: 100n, maxStreamDataBidiLocal: 100n });
+			await session.ready;
+			peer.send({ type: "transport_parameters", params: peerParams() });
+
+			const stream = await session.createBidirectionalStream();
+			const id = Stream.Id.create(0n, Stream.Dir.Bi, false);
+			peer.send({ type: "stream", id, data: new Uint8Array(10), fin: false });
+			await stream.readable.cancel();
+			await stopped(peer, id);
+
+			peer.send({ type: "stream", id, data: new Uint8Array(30), fin: false });
+			peer.send({ type: "reset_stream", id, code: VarInt.from(0), finalSize: 70n });
+			peer.send({ type: "stream", id, data: new Uint8Array(5), fin: false });
+			await sync(peer, 1n);
+
+			expect(maxDataSent(peer)).toEqual([170n]);
+			expect(peer.has("connection_close")).toBe(false);
+			session.close();
+		});
+
+		test("stream-count credit returns when a cancelled stream retires", async () => {
+			const { session, peer } = connect({ maxStreamsUni: 1n });
+			await session.ready;
+			peer.send({ type: "transport_parameters", params: peerParams() });
+
+			const id = Stream.Id.create(0n, Stream.Dir.Uni, true);
+			peer.send({ type: "stream", id, data: new Uint8Array(1), fin: false });
+			await acceptAndCancel(session);
+			await stopped(peer, id);
+
+			// The peer may still send up to the final size, so the retained entry
+			// keeps holding its slot: a peer ignoring STOP_SENDING stays bounded.
+			await sync(peer, 1n);
+			expect(peer.count("max_streams_uni")).toBe(0);
+
+			peer.send({ type: "reset_stream", id, code: VarInt.from(0), finalSize: 1n });
+			await peer.waitForFrame((f) => f.type === "max_streams_uni");
+			session.close();
+		});
+
+		test("many cancelled streams leave the session usable", async () => {
+			const window = 300n;
+			const { session, peer } = connect({ maxData: window, maxStreamDataUni: window, maxStreamsUni: 2n });
+			await session.ready;
+			peer.send({ type: "transport_parameters", params: peerParams() });
+
+			// The peer honors our limits: it never sends past MAX_DATA or MAX_STREAMS.
+			let sent = 0n;
+			const dataLimit = () => maxDataSent(peer).reduce((max, next) => (next > max ? next : max), window);
+			const streamLimit = () =>
+				peer
+					.received()
+					.flatMap((f) => (f.type === "max_streams_uni" ? [f.max] : []))
+					.reduce((max, next) => (next > max ? next : max), 2n);
+			const send = async (frame: Frame.Data | Frame.ResetStream, bytes: bigint) => {
+				await peer.waitForFrame(() => dataLimit() >= sent + bytes);
+				sent += bytes;
+				peer.send(frame);
+			};
+
+			// Ten streams, each sending 300 bytes (a full connection window) across
+			// data before the cancel, data after it, and the RESET_STREAM gap.
+			for (let i = 0n; i < 10n; i++) {
+				await peer.waitForFrame(() => streamLimit() > i);
+				const id = Stream.Id.create(i, Stream.Dir.Uni, true);
+				await send({ type: "stream", id, data: new Uint8Array(100), fin: false }, 100n);
+				await acceptAndCancel(session);
+				await stopped(peer, id);
+				await send({ type: "stream", id, data: new Uint8Array(100), fin: false }, 100n);
+				await send({ type: "reset_stream", id, code: VarInt.from(0), finalSize: 300n }, 100n);
+			}
+
+			// A fresh stream still gets through and is readable.
+			await peer.waitForFrame(() => streamLimit() > 10n);
+			const id = Stream.Id.create(10n, Stream.Dir.Uni, true);
+			await send({ type: "stream", id, data: new Uint8Array(Number(window)), fin: true }, window);
+			const acceptor = session.incomingUnidirectionalStreams.getReader();
+			const { value } = await acceptor.read();
+			if (!value) throw new Error("expected an incoming stream");
+			expect((await value.getReader().read()).value?.byteLength).toBe(Number(window));
+			expect(peer.has("connection_close")).toBe(false);
+			session.close();
+		});
 	});
 
 	// Regression: a STREAM frame delivered by the read loop after the session has
@@ -1655,6 +1990,240 @@ describe("STREAM frame size", () => {
 		await waitFor(() => peer.has("stream"));
 		const stream = peer.received().find((f) => f.type === "stream") as Frame.Data;
 		expect(stream.data.byteLength).toBe(Frame.MAX_FRAME_PAYLOAD);
+		session.close();
+	});
+});
+
+type SendSink = "outgoing bidi" | "outgoing uni" | "incoming bidi";
+type CreditWait = "stream" | "connection";
+
+/** Open a send half of the given kind and return it with its stream id. */
+async function openSendStream(
+	session: Session,
+	peer: FakePeer,
+	sink: SendSink,
+): Promise<{ writable: WritableStream<Uint8Array>; id: Stream.Id }> {
+	if (sink === "outgoing uni") {
+		return {
+			writable: await session.createUnidirectionalStream(),
+			id: Stream.Id.create(0n, Stream.Dir.Uni, false),
+		};
+	}
+	if (sink === "outgoing bidi") {
+		const { writable } = await session.createBidirectionalStream();
+		return { writable, id: Stream.Id.create(0n, Stream.Dir.Bi, false) };
+	}
+	const id = Stream.Id.create(0n, Stream.Dir.Bi, true);
+	peer.send({ type: "stream", id, offset: 0n, data: new Uint8Array([9]), fin: false });
+	const reader = session.incomingBidirectionalStreams.getReader();
+	const { value } = await reader.read();
+	reader.releaseLock();
+	return { writable: (value as WebTransportBidirectionalStream).writable, id };
+}
+
+/** The STREAM and RESET_STREAM frames the session sent on `id`, in wire order. */
+function sendFrames(peer: FakePeer, id: Stream.Id): Array<Frame.Data | Frame.ResetStream> {
+	return peer
+		.received()
+		.filter(
+			(f): f is Frame.Data | Frame.ResetStream =>
+				(f.type === "stream" || f.type === "reset_stream") && f.id.value.value === id.value.value,
+		);
+}
+
+/** Round-trip a ping, then let any frame queued behind it reach the wire. */
+async function drain(peer: FakePeer, sequence: bigint) {
+	peer.send({ type: "ping_request", sequence });
+	await peer.waitForFrame((f) => f.type === "ping_response" && f.sequence === sequence);
+	await settle();
+}
+
+describe("cancelling a send stream", () => {
+	afterEach(() => {
+		if (ORIGINAL_WSS === undefined) {
+			delete (globalThis as { WebSocketStream?: unknown }).WebSocketStream;
+		} else {
+			(globalThis as { WebSocketStream?: unknown }).WebSocketStream = ORIGINAL_WSS;
+		}
+	});
+
+	const sinks: SendSink[] = ["outgoing bidi", "outgoing uni", "incoming bidi"];
+	const waits: CreditWait[] = ["stream", "connection"];
+	const cases = sinks.flatMap((sink) => waits.map((wait) => [sink, wait] as const));
+
+	/** A 4-byte write that sends 2 bytes, then parks waiting for `wait` credit. */
+	async function blockedWrite(sink: SendSink, wait: CreditWait) {
+		const window = (kind: CreditWait) => (kind === wait ? 2n : 100_000n);
+		const { session, peer } = connect();
+		await session.ready;
+		peer.send({
+			type: "transport_parameters",
+			params: peerParams({
+				initialMaxData: window("connection"),
+				initialMaxStreamDataBidiLocal: window("stream"),
+				initialMaxStreamDataBidiRemote: window("stream"),
+				initialMaxStreamDataUni: window("stream"),
+			}),
+		});
+		const { writable, id } = await openSendStream(session, peer, sink);
+		const writer = writable.getWriter();
+		const write = settleTo(writer.write(new Uint8Array([1, 2, 3, 4])));
+		await peer.waitForFrame((f) => f.type === "stream" && f.id.value.value === id.value.value);
+		await flushMicrotasks();
+		return { session, peer, writer, write, id };
+	}
+
+	/** Grant more credit than the write needs, then check the stream ended in
+	 *  one RESET_STREAM whose final size counts the 2 bytes sent before it. */
+	async function expectOneReset(peer: FakePeer, id: Stream.Id) {
+		peer.send({ type: "max_data", max: 1_000_000n });
+		peer.send({ type: "max_stream_data", id, max: 1_000_000n });
+		await drain(peer, 1n);
+
+		const frames = sendFrames(peer, id);
+		const resets = frames.filter((f) => f.type === "reset_stream");
+		expect(resets.length).toBe(1);
+		expect(frames.at(-1)?.type).toBe("reset_stream");
+		expect((resets[0] as Frame.ResetStream).finalSize).toBe(2n);
+		const sent = frames
+			.filter((f) => f.type === "stream")
+			.reduce((n, f) => n + (f as Frame.Data).data.byteLength, 0);
+		expect(sent).toBe(2);
+	}
+
+	test.each(cases)("%s: writer.abort() rejects a write waiting for %s credit", async (sink, wait) => {
+		const { session, peer, writer, write, id } = await blockedWrite(sink, wait);
+
+		const reason = new StreamError(7, "RESET_STREAM");
+		const abort = settleTo(writer.abort(reason));
+		expect(await write).toBe(reason);
+		expect(await abort).toBeUndefined();
+
+		await expectOneReset(peer, id);
+		expect((sendFrames(peer, id).at(-1) as Frame.ResetStream).code.value).toBe(7n);
+		session.close();
+	});
+
+	test.each(cases)("%s: STOP_SENDING rejects a write waiting for %s credit", async (sink, wait) => {
+		const { session, peer, write, id } = await blockedWrite(sink, wait);
+
+		peer.send({ type: "stop_sending", id, code: VarInt.from(5) });
+		const err = await write;
+		expect(err).toBeInstanceOf(StreamError);
+		expect((err as StreamError).streamErrorCode).toBe(5);
+
+		await expectOneReset(peer, id);
+		session.close();
+	});
+
+	test("STOP_SENDING racing writer.abort() sends one RESET_STREAM", async () => {
+		const { session, peer } = connect();
+		await session.ready;
+		peer.send({ type: "transport_parameters", params: peerParams() });
+		const { writable, id } = await openSendStream(session, peer, "outgoing uni");
+		await waitFor(() => peer.has("transport_parameters"));
+
+		// Hold the write in the socket so STOP_SENDING arrives after the local abort's reset.
+		peer.blockWrites();
+		const writer = writable.getWriter();
+		const write = settleTo(writer.write(new Uint8Array([1, 2, 3])));
+		await flushMicrotasks();
+		const abort = settleTo(writer.abort(new Error("cancel")));
+		peer.send({ type: "stop_sending", id, code: VarInt.from(5) });
+		peer.send({ type: "ping_request", sequence: 1n });
+		await flushMicrotasks();
+		peer.unblockWrites();
+
+		await write;
+		expect(await abort).toBeUndefined();
+		await drain(peer, 2n);
+		const resets = sendFrames(peer, id).filter((f) => f.type === "reset_stream");
+		expect(resets.length).toBe(1);
+		expect((resets[0] as Frame.ResetStream).finalSize).toBe(3n);
+		session.close();
+	});
+
+	test("aborting a multi-frame write mid-socket-write keeps connection credit spent", async () => {
+		const maxData = 30_000n;
+		const { session, peer } = connect();
+		await session.ready;
+		peer.send({ type: "transport_parameters", params: peerParams({ initialMaxData: maxData }) });
+		const first = await openSendStream(session, peer, "outgoing uni");
+		await waitFor(() => peer.has("transport_parameters"));
+
+		// The first frame sits in the socket write when the stream resets.
+		peer.blockWrites();
+		const writer = first.writable.getWriter();
+		const write = settleTo(writer.write(new Uint8Array(20_000)));
+		await flushMicrotasks();
+		const abort = settleTo(writer.abort(new Error("cancel")));
+		peer.unblockWrites();
+		expect(await write).toBeInstanceOf(Error);
+		await abort;
+
+		// A later stream may send only what the reset stream left of MAX_DATA.
+		const second = (await session.createUnidirectionalStream()).getWriter();
+		void settleTo(second.write(new Uint8Array(Number(maxData))));
+		await drain(peer, 1n);
+		const secondId = Stream.Id.create(1n, Stream.Dir.Uni, false);
+		const bytes = (id: Stream.Id) =>
+			sendFrames(peer, id)
+				.filter((f) => f.type === "stream")
+				.reduce((n, f) => n + BigInt((f as Frame.Data).data.byteLength), 0n);
+		const reset = sendFrames(peer, first.id).find((f) => f.type === "reset_stream") as Frame.ResetStream;
+		expect(reset.finalSize).toBe(bytes(first.id));
+		expect(reset.finalSize + bytes(secondId)).toBe(maxData);
+		session.close();
+	});
+
+	test("writer.abort() after close() drops the queued FIN and resets", async () => {
+		const { session, peer } = connect();
+		await session.ready;
+		peer.send({ type: "transport_parameters", params: peerParams() });
+		const { writable, id } = await openSendStream(session, peer, "outgoing uni");
+		await waitFor(() => peer.has("transport_parameters"));
+
+		// Hold the data frame in the socket so the FIN waits in the scheduler.
+		peer.blockWrites();
+		const writer = writable.getWriter();
+		const write = settleTo(writer.write(new Uint8Array([1, 2, 3])));
+		const close = settleTo(writer.close());
+		await flushMicrotasks();
+		const abort = settleTo(writer.abort(new Error("cancel")));
+		peer.unblockWrites();
+
+		await write;
+		expect(await close).toBeInstanceOf(Error);
+		expect(await abort).toBeUndefined();
+		await drain(peer, 1n);
+		const frames = sendFrames(peer, id);
+		expect(frames.map((f) => f.type)).toEqual(["stream", "reset_stream"]);
+		expect((frames[0] as Frame.Data).fin).toBe(false);
+		expect((frames[1] as Frame.ResetStream).finalSize).toBe(3n);
+		session.close();
+	});
+
+	test("STOP_SENDING during a frame's socket write counts it in the final size", async () => {
+		const { session, peer } = connect();
+		await session.ready;
+		peer.send({ type: "transport_parameters", params: peerParams() });
+		const { writable, id } = await openSendStream(session, peer, "outgoing uni");
+		await waitFor(() => peer.has("transport_parameters"));
+
+		peer.blockWrites();
+		const writer = writable.getWriter();
+		const write = settleTo(writer.write(new Uint8Array([1, 2, 3])));
+		await flushMicrotasks();
+		peer.send({ type: "stop_sending", id, code: VarInt.from(5) });
+		peer.send({ type: "ping_request", sequence: 1n });
+		await flushMicrotasks();
+		peer.unblockWrites();
+
+		await write;
+		await drain(peer, 2n);
+		const frames = sendFrames(peer, id);
+		expect(frames.map((f) => f.type)).toEqual(["stream", "reset_stream"]);
+		expect((frames[1] as Frame.ResetStream).finalSize).toBe(3n);
 		session.close();
 	});
 });

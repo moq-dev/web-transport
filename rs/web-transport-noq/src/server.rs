@@ -13,7 +13,7 @@ use crate::{
 ///
 /// This is optional; advanced users may use [Server::new] directly.
 pub struct ServerBuilder {
-    provider: Result<crypto::Provider, crypto::UnsupportedCpu>,
+    provider: crypto::Provider,
     addr: std::net::SocketAddr,
     congestion_controller:
         Option<Arc<dyn noq::congestion::ControllerFactory + Send + Sync + 'static>>,
@@ -62,18 +62,15 @@ impl ServerBuilder {
         key: PrivateKeyDer<'static>,
     ) -> Result<Server, ServerError> {
         // Standard Noq setup
-        let mut config = rustls::ServerConfig::builder_with_provider(self.provider.clone()?)
+        let mut config = rustls::ServerConfig::builder_with_provider(self.provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .with_no_client_auth()
             .with_single_cert(chain, key)?;
 
         config.alpn_protocols = vec![crate::ALPN.as_bytes().to_vec()]; // this one is important
 
-        let config = noq::crypto::rustls::QuicServerConfig::with_initial(
-            Arc::new(config),
-            crypto::initial_suite()?,
-        )
-        .expect("rind initial suite is AES-128-GCM-SHA256");
+        let config = noq::crypto::rustls::QuicServerConfig::try_from(config)
+            .map_err(|_| crypto::ConfigError::NoInitialCipherSuite)?;
         let config = crypto::server_config(Arc::new(config))?;
 
         let server = crate::endpoint(crypto::endpoint_config()?, Some(config), self.addr)
@@ -154,7 +151,7 @@ impl Request {
     }
 
     pub async fn ok(self) -> Result<Session, ServerError> {
-        self.respond(ConnectResponse::OK).await
+        self.respond(ConnectResponse::default()).await
     }
 
     /// Reply to the session with the given response, usually 200 OK.
@@ -169,9 +166,11 @@ impl Request {
         Ok(Session::new(self.conn, self.settings, connect))
     }
 
-    /// Reject the session with the given status code.
-    pub async fn reject(self, status: http::StatusCode) -> Result<(), ServerError> {
-        self.connect.reject(status).await?;
+    /// Reject the session with a status code or a response containing headers.
+    ///
+    /// Waits for delivery or peer termination; cancel to impose an application deadline.
+    pub async fn reject(self, response: impl Into<ConnectResponse>) -> Result<(), ServerError> {
+        self.connect.reject(response).await?;
         Ok(())
     }
 

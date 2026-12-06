@@ -26,6 +26,10 @@ check:
 	cargo check --workspace --all-targets --all-features
 	cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+	# Rustdoc warnings fail the build. Setting RUSTDOCFLAGS replaces build.rustdocflags
+	# from .cargo/config.toml, so the wasm cfg is repeated here.
+	RUSTDOCFLAGS="--cfg=web_sys_unstable_apis -D warnings" cargo doc --workspace --no-deps --all-features
+
 	# Do the same but explicitly use the WASM target.
 	cargo check --target wasm32-unknown-unknown -p web-transport --all-targets --all-features
 	cargo check --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features
@@ -36,15 +40,12 @@ check:
 	cargo fmt --all --check
 
 	# requires: cargo install cargo-hack
-	# web-transport-ffi excluded from the feature powerset because aws-lc-rs and
-	# ring are mutually exclusive at link time (one rustls provider must win).
-	cargo hack check --feature-powerset --workspace --keep-going --exclude web-transport-node --exclude web-transport-ffi
+	cargo hack check --feature-powerset --workspace --keep-going --exclude web-transport-node
 	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport --keep-going
 	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport-wasm --keep-going
-
-	# web-transport-ffi: explicit check under each TLS provider.
-	cargo check -p web-transport-ffi
-	cargo check -p web-transport-ffi --no-default-features --features ring
+	# Each package's examples and tests on their own, so workspace feature unification
+	# cannot hide a feature a single package forgets to enable.
+	cargo hack check --workspace --all-targets --keep-going
 
 	# requires: cargo install cargo-shear
 	cargo shear
@@ -75,6 +76,11 @@ test:
 	# The Node polyfill's tests load its native module.
 	bun run --cwd js/web-transport build
 	bun run --cwd js/web-transport test
+
+# Run what the pull request CI ran: the checks and tests, then fail if the regenerated Node loader differs from HEAD.
+# Leaves out the Kotlin, Python, Swift, Node-runtime, and browser jobs: they need a JVM, a wheel build, macOS, or Chromium.
+ci: check test
+	git diff --exit-code HEAD -- js/web-transport/napi.cjs js/web-transport/napi.d.cts
 
 # Automatically fix some issues.
 fix:
@@ -120,6 +126,14 @@ build-ffi:
 build-ffi-target target:
 	./rs/web-transport-ffi/build.sh --target {{target}} --output rs/web-transport-ffi/dist
 
+# Build and exercise generated Swift bindings against the native macOS host library.
+test-swift:
+	./swift/scripts/check.sh
+
+# Build and exercise the Linux Kotlin/JVM JAR, including its packaged native library.
+test-kotlin:
+	./kt/scripts/check.sh
+
 # Delete build artifacts and caches to reclaim disk space. web-transport keeps
 # a single root justfile (unlike moq's per-language modules), so the per-language
 # cleanups are inlined here. Sweeps the shared caches, then recurses into any
@@ -150,7 +164,7 @@ clean:
 		kt/web-transport/src/jvmMain/resources \
 		kt/web-transport/src/androidMain/jniLibs
 
-	# Swift: SPM build dir + generated bindings/xcframework.
+	# Swift: SPM caches and optional developer-generated bindings/XCFramework.
 	rm -rf swift/.build swift/.swiftpm swift/Package.resolved \
 		swift/Sources/WebTransportFFI/Generated.swift swift/WebTransportFFI.xcframework
 

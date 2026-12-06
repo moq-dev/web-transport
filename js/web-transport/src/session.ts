@@ -6,19 +6,18 @@ import { fromNapi, resetCode, sessionError } from "./error.ts";
 const { NapiClient } = napi;
 
 function wrapRecvStream(recv: NapiRecvStream): ReadableStream<Uint8Array> {
+	let cancelled = false;
 	return new ReadableStream({
 		async pull(controller) {
 			const chunk = await recv.read(65536);
-			if (chunk === null) {
-				controller.close();
-			} else if (chunk instanceof Uint8Array) {
-				controller.enqueue(new Uint8Array(chunk));
-			} else {
-				controller.error(fromNapi(chunk));
-			}
+			if (cancelled) return;
+			if (chunk === null) controller.close();
+			else if (chunk instanceof Uint8Array) controller.enqueue(new Uint8Array(chunk));
+			else controller.error(fromNapi(chunk));
 		},
 		cancel(reason) {
-			recv.stop(resetCode(reason)).catch(() => {});
+			cancelled = true;
+			return recv.stop(resetCode(reason));
 		},
 	});
 }
@@ -51,7 +50,23 @@ function wrapSendStream(send: NapiSendStream): WritableStream<Uint8Array> {
 	});
 }
 
-export interface SessionOptions extends WebTransportOptions {
+/** QUIC idle timeout and keep-alive settings, in milliseconds, for a client or server. */
+export interface TransportOptions {
+	/**
+	 * Milliseconds without network activity before the connection closes, or 0 to disable this endpoint's
+	 * timeout. Defaults to 30000. A connection uses the smaller of both peers' timeouts, so the peer's own
+	 * timeout still applies when this one is disabled. Must be a non-negative safe integer.
+	 */
+	idleTimeout?: number;
+	/**
+	 * Milliseconds without sending before a keep-alive packet is sent, which keeps an otherwise idle
+	 * connection open when shorter than the idle timeout. Omitted or 0 sends none. Must be a non-negative
+	 * safe integer.
+	 */
+	keepAliveInterval?: number;
+}
+
+export interface SessionOptions extends WebTransportOptions, TransportOptions {
 	/** Skip all certificate verification. Only use for testing. */
 	serverCertificateDisableVerify?: boolean;
 	/** Subprotocols for WT-Available-Protocols negotiation. */
@@ -77,6 +92,13 @@ export default class Session implements WebTransport {
 		const closed = Promise.withResolvers<WebTransportCloseInfo>();
 		this.ready = ready.promise;
 		this.closed = closed.promise;
+		// The spec marks lifecycle promises handled; callers can still await their rejections.
+		void this.ready.catch(() => {});
+		void this.closed.catch(() => {});
+
+		const watchSession = (session: NapiSession) => {
+			void session.closed().then(closed.resolve, (err: unknown) => closed.reject(sessionError(err)));
+		};
 
 		// Check if we got an existing NapiSession (server-side path)
 		if (typeof urlOrSession === "object" && !(urlOrSession instanceof URL)) {
@@ -85,9 +107,7 @@ export default class Session implements WebTransport {
 
 			ready.resolve();
 
-			urlOrSession.closed().then((info) => {
-				closed.resolve({ closeCode: info.closeCode, reason: info.reason });
-			});
+			watchSession(urlOrSession);
 		} else {
 			// Client-side: create NapiClient and connect
 			const url = typeof urlOrSession === "string" ? urlOrSession : urlOrSession.toString();
@@ -101,17 +121,17 @@ export default class Session implements WebTransport {
 				throw new Error("serverCertificateDisableVerify and serverCertificateHashes cannot be used together");
 			}
 
-			let client: InstanceType<typeof NapiClient>;
-			if (options?.serverCertificateDisableVerify) {
-				client = NapiClient.disableVerify();
-			} else if (hashes && hashes.length > 0) {
-				const buffers = hashes
-					.filter((h): h is WebTransportHash & { value: BufferSource } => h.value != null)
-					.map((h) => Buffer.from(h.value as ArrayBuffer));
-				client = NapiClient.withCertificateHashes(buffers);
-			} else {
-				client = NapiClient.withSystemRoots();
-			}
+			const client = NapiClient.withOptions({
+				serverCertificateDisableVerify: options?.serverCertificateDisableVerify,
+				serverCertificateHashes:
+					hashes && hashes.length > 0
+						? hashes
+								.filter((h): h is WebTransportHash & { value: BufferSource } => h.value != null)
+								.map((h) => Buffer.from(h.value as ArrayBuffer))
+						: undefined,
+				idleTimeout: options?.idleTimeout,
+				keepAliveInterval: options?.keepAliveInterval,
+			});
 
 			const connectOptions = options?.protocols ? { protocols: options.protocols } : null;
 
@@ -131,14 +151,13 @@ export default class Session implements WebTransport {
 					(this.datagrams as DeferredDatagrams).bind(session);
 					ready.resolve();
 
-					session.closed().then((info) => {
-						closed.resolve({ closeCode: info.closeCode, reason: info.reason });
-					});
+					watchSession(session);
 				})
 				.catch((err) => {
-					(this.datagrams as DeferredDatagrams).fail(err instanceof Error ? err : new Error(String(err)));
-					ready.reject(err instanceof Error ? err : new Error(String(err)));
-					closed.resolve({ closeCode: 0, reason: String(err) });
+					const error = sessionError(err);
+					(this.datagrams as DeferredDatagrams).fail(error);
+					ready.reject(error);
+					closed.reject(error);
 				});
 		}
 	}

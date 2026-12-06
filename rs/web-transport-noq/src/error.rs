@@ -7,13 +7,8 @@ use crate::{ConnectError, SettingsError};
 /// An error returned when connecting to a WebTransport endpoint.
 #[derive(Error, Debug, Clone)]
 pub enum ClientError {
-    /// Creating or binding the endpoint failed.
-    #[error("I/O error: {0}")]
+    #[error("failed to bind client endpoint: {0}")]
     IoError(Arc<std::io::Error>),
-
-    /// A CPU feature required by rind is unavailable.
-    #[error(transparent)]
-    UnsupportedCpu(#[from] crate::crypto::UnsupportedCpu),
 
     /// Constructing QUIC cryptography failed.
     #[error(transparent)]
@@ -78,7 +73,28 @@ impl From<noq::ConnectionError> for SessionError {
     }
 }
 
-/// An error that can occur when reading/writing the WebTransport stream header.
+/// The QUIC code to reset or stop a stream with. Raw QUIC sends the code as is, while
+/// HTTP/3 maps it into its own code space.
+pub(crate) fn encode_stream_code(code: u32, raw: bool) -> noq::VarInt {
+    if raw {
+        return code.into();
+    }
+    noq::VarInt::try_from(web_transport_proto::error_to_http3(code)).unwrap()
+}
+
+/// Decode the peer's QUIC code for a stream reset or stop, or None if it is not one.
+pub(crate) fn decode_stream_code(code: noq::VarInt, raw: bool) -> Option<u32> {
+    let code = code.into_inner();
+    // An older raw peer maps its codes into the HTTP/3 range too. No u32 reaches that
+    // range, so the mapped form cannot be mistaken for a raw code.
+    match web_transport_proto::error_from_http3(code) {
+        Some(code) => Some(code),
+        None if raw => u32::try_from(code).ok(),
+        None => None,
+    }
+}
+
+/// An error in a WebTransport stream header or session capsule.
 #[derive(Clone, Error, Debug)]
 pub enum WebTransportError {
     #[error("closed: code={0} reason={1}")]
@@ -92,6 +108,10 @@ pub enum WebTransportError {
 
     #[error("write error: {0}")]
     WriteError(#[from] noq::WriteError),
+
+    /// The session's HTTP/3 capsule stream was malformed or interrupted, with a diagnostic message.
+    #[error("capsule error: {0}")]
+    CapsuleError(String),
 }
 
 /// An error when writing to [`crate::SendStream`]. Similar to [`noq::WriteError`].
@@ -210,10 +230,6 @@ impl From<noq::ClosedStream> for ClosedStream {
 /// An error returned when receiving a new WebTransport session.
 #[derive(Error, Debug, Clone)]
 pub enum ServerError {
-    /// A CPU feature required by rind is unavailable.
-    #[error(transparent)]
-    UnsupportedCpu(#[from] crate::crypto::UnsupportedCpu),
-
     /// Constructing QUIC cryptography failed.
     #[error(transparent)]
     Crypto(#[from] crate::crypto::ConfigError),

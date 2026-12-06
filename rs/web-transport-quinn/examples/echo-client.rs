@@ -1,8 +1,8 @@
-use std::{fs, io, path};
+use std::path;
 
 use anyhow::Context;
 use clap::Parser;
-use rustls::pki_types::CertificateDer;
+use rustls::pki_types::{pem::PemObject, CertificateDer};
 use url::Url;
 use web_transport_quinn::proto::ConnectRequest;
 
@@ -46,10 +46,8 @@ async fn main() -> anyhow::Result<()> {
         client.dangerous().with_no_certificate_verification()?
     } else if let Some(path) = &args.tls_cert {
         // Read the PEM certificate chain
-        let chain = fs::File::open(path).context("failed to open cert file")?;
-        let mut chain = io::BufReader::new(chain);
-
-        let chain: Vec<CertificateDer> = rustls_pemfile::certs(&mut chain)
+        let chain: Vec<CertificateDer> = CertificateDer::pem_file_iter(path)
+            .context("failed to open cert file")?
             .collect::<Result<_, _>>()
             .context("failed to load certs")?;
 
@@ -85,7 +83,7 @@ async fn main() -> anyhow::Result<()> {
         _ => {}
     }
 
-    // Create a bidirectional stream.
+    // Keep the Session alive while using its streams; streams do not own its lifetime.
     let (mut send, mut recv) = session.open_bi().await?;
 
     tracing::info!("created stream");
@@ -102,6 +100,7 @@ async fn main() -> anyhow::Result<()> {
     let msg = recv.read_to_end(1024).await?;
     tracing::info!(msg = %String::from_utf8_lossy(&msg), "recv");
 
+    // Keep the runtime alive until the bounded graceful close finishes.
     session.close(42069, b"bye");
     session.closed().await;
 

@@ -4,6 +4,8 @@ WebTransport for Node.js, powered by native QUIC/HTTP3 via NAPI-RS.
 
 Provides a custom client and server API for setup, then exposes the standard [W3C WebTransport API](https://www.w3.org/TR/webtransport/) for streams, datagrams, and session lifecycle.
 
+See the [package and backend selection guide](https://github.com/moq-dev/web-transport/blob/main/PACKAGE-SELECTION.md) for alternatives and integration boundaries.
+
 ## Installation
 
 ```bash
@@ -49,6 +51,19 @@ await session.ready;
 console.log(session.protocol); // "moqt-16" (server-selected)
 ```
 
+### Idle timeout and keep-alive
+
+A session closes after 30 seconds without network activity, and sends no keep-alives, unless configured. Both options take milliseconds and must be non-negative safe integers:
+
+```ts
+const session = new Session("https://example.com:4443/path", {
+	idleTimeout: 60_000, // close after 60 seconds of inactivity; 0 disables this endpoint's timeout
+	keepAliveInterval: 10_000, // send a keep-alive after 10 seconds without sending; 0 or omitted sends none
+});
+```
+
+QUIC uses the smaller of both peers' idle timeouts, so disabling one endpoint's timeout leaves the peer's in effect. To keep an otherwise idle session open, set `keepAliveInterval` below the effective idle timeout on either endpoint. An expired idle timeout is a connection failure, so it rejects `session.closed` with a session `WebTransportError`.
+
 ### Polyfill
 
 Install `Session` as the global `WebTransport` for libraries that expect the browser API:
@@ -72,6 +87,9 @@ const key = fs.readFileSync("key.pem");
 
 const server = Server.bind("[::]:4443", cert, key);
 
+// Stop accepting new connections when shutting down.
+process.once("SIGINT", () => server.close());
+
 while (true) {
 	const request = await server.accept();
 	if (!request) break;
@@ -84,10 +102,17 @@ while (true) {
 	// Use the standard W3C WebTransport API from here on
 	handleSession(session);
 }
-
-// Stop accepting new connections
-server.close();
 ```
+
+`Server.bind` accepts the same `idleTimeout` and `keepAliveInterval` options, applied to every accepted session:
+
+```ts
+const server = Server.bind("[::]:4443", cert, key, { keepAliveInterval: 10_000 });
+```
+
+`server.close()` is synchronous and safe to call repeatedly. Pending and future
+`accept()` calls resolve to `null`; sessions already accepted remain open until
+they are closed separately.
 
 ## W3C WebTransport API
 
@@ -145,7 +170,28 @@ import { WebTransportError } from "@moq/web-transport";
 await writer.abort(new WebTransportError("cancelled", { streamErrorCode: 7 }));
 ```
 
+### Releasing readers
+
+Call `reader.cancel()` when you stop reading a receive stream. Cancellation is the
+release boundary: it interrupts a pending `read()`, sends STOP_SENDING with the reason's
+`streamErrorCode` (0 otherwise), and releases the native stream.
+
+A pending `read()` keeps its stream alive until data, the stream's end, a session
+close, or cancellation settles it. Garbage collection does not cancel an abandoned
+reader with a pending read, so an abandoned reader keeps its stream open and the
+peer never sees STOP_SENDING. This matches Web Streams, where an awaited `read()`
+or `pipeTo()` must not fail because only its promise remains reachable.
+
 ### Closing
+
+Always call `session.close()` when finished and await `session.closed`. The Node wrapper retains native Session handles while its close promise and incoming stream operations are pending. Garbage collecting the JavaScript Session does not close those handles, so it does not provide the Rust Session's final-handle cleanup contract.
+
+`session.closed` resolves with the application code and reason after a local or peer close,
+including nonzero application codes. An orderly HTTP/3 connection shutdown (H3_NO_ERROR)
+without application details resolves with code 0 and an empty reason. A failed connection or an underlying connection
+failure rejects it with a `WebTransportError` whose `source` is `"session"` and
+`streamErrorCode` is `null`. `session.ready` rejects with the same error if connecting fails.
+Backend teardown without an application `session.close()` also rejects `closed`.
 
 ```ts
 // Close gracefully
@@ -156,6 +202,43 @@ const info = await session.closed;
 console.log(info.closeCode, info.reason);
 ```
 
+## Runtime tests
+
+From the repository root, install the Bun tooling and run:
+
+```bash
+nix develop --command bun install --frozen-lockfile
+nix develop --command bun run --cwd js/web-transport test:runtime
+```
+
+This builds the native release artifact, runs the package prepack build to emit
+JavaScript and declarations, packs the package, and extracts it into
+a temporary `node_modules` directory. The tests import the packaged entry point
+under the Nix shell's Node runtime and exercise a local client/server connection,
+uni/bi streams, datagrams, close information, and blocked readers waking on close.
+One process must exit naturally after cleanup; another exits with native operations
+still pending to exercise runtime teardown. A 30-second process deadline catches
+leaked handles and reports the last completed phase. Temporary files and timed-out
+process groups are removed; no registry publishing is needed. OpenSSL generates a
+short-lived test certificate.
+
+The independent Node runtime PR workflow runs this command on Linux for all pull
+requests, including changes to shared Rust code and build/workflow files.
+
+`bun run --cwd js/web-transport build` builds the native module and its JavaScript
+wrapper. Packing or publishing runs `build:js` through `prepack`, so the package
+exports JavaScript and declarations from `dist/` without requiring a TypeScript
+loader in Node. Platform-specific native packages and their release layout are
+unchanged.
+
 ## License
 
 MIT OR Apache-2.0
+
+## Native crypto
+
+The native Quinn backend uses rind through rind-rustls, with an installed process-wide
+rustls provider taking precedence. Endpoint keys and Retry integrity always use rind.
+Native builds support x86_64, aarch64 and 32-bit ARM; constructing a client or server
+returns an error if the CPU lacks a required feature. This also applies with another
+TLS provider installed. The native dependency graph no longer builds ring or aws-lc-rs.

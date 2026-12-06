@@ -2,12 +2,13 @@
   description = "Web Transport development environment";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # quest's nixpkgs, so every repository's dev shell gets the same C compiler and mbx
+    # shares build scripts, proc-macros, and the crates built on them across repositories.
+    nixpkgs.follows = "quest/nixpkgs";
     flake-utils.url = "github:numtide/flake-utils";
     # Quest serves its guide and skills; the repository keeps only skill stubs.
     quest = {
-      url = "github:kixelated/quest/ed657ba9362a941b3be9bbea55120a3c5a90374c";
-      inputs.nixpkgs.follows = "nixpkgs";
+      url = "github:kixel-ai/quest";
       inputs.flake-utils.follows = "flake-utils";
     };
     rust-overlay = {
@@ -61,7 +62,7 @@
           #
           # The WASM package pins its harness dev-dependency to this release;
           # update both together. Published library consumers keep a broad range.
-          pkgs.wasm-bindgen-cli_0_2_126
+          pkgs.wasm-bindgen-cli_0_2_130
           # Localhost certificate generation for the browser harness.
           pkgs.openssl
           pkgs.xxd
@@ -73,7 +74,7 @@
           pkgs.cmake
           # Required to compile boringssl (via bindgen loading libclang)
           pkgs.llvmPackages.libclang.lib
-          # Only for NPM publishing
+          # Node runtime tests and NPM publishing.
           pkgs.nodejs_24
         ];
       in
@@ -85,6 +86,9 @@
           packages = tools;
 
           shellHook = ''
+            # Point bindgen at Nix's libclang; otherwise clang-sys may load a host
+            # LLVM (such as a CI runner's) whose dependencies the shell lacks.
+            export LIBCLANG_PATH=${pkgs.llvmPackages.libclang.lib}/lib
             # Linux Python extension wheels also need the compiler's C++ runtime.
             export LD_LIBRARY_PATH=${
               pkgs.lib.makeLibraryPath (
