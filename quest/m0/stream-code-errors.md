@@ -2,7 +2,7 @@
 
 ## Goal
 
-A peer STOP_SENDING or RESET_STREAM never reads as a clean finish. A valid WebTransport code reaches the caller as that code: `Some(code)` from the option-returning APIs (the quinn, noq, and iroh inherent `stopped()`/`received_reset()`, the `web-transport` router's `closed()`, the FFI's `wait_closed`, and Node's close watcher), and a stream error from the trait `closed`/`poll_closed`. A code that isn't a valid WebTransport code becomes an invalid-code error everywhere. That includes an HTTP/3 code such as `H3_REQUEST_CANCELLED` and a reserved GREASE codepoint, even one inside the WebTransport range. A clean finish is the only case that returns `None` or `Ok(())`.
+A peer STOP_SENDING or RESET_STREAM never reads as a clean finish. A valid WebTransport code reaches the caller as that code: `Some(code)` from the option-returning APIs (the quinn, noq, and iroh inherent `stopped()`/`received_reset()`, the `web-transport` router's `closed()`, and the FFI's `wait_closed`), a stream error from the trait `closed`/`poll_closed`, and a code-bearing `NapiStreamError` from Node's `NapiSendClosed::wait`, so `writer.closed` rejects with a `WebTransportError`. A code that isn't a valid WebTransport code becomes an invalid-code error everywhere. That includes an HTTP/3 code such as `H3_REQUEST_CANCELLED` and a reserved GREASE codepoint, even one inside the WebTransport range. A clean finish is the only case that returns `None` or `Ok(())`.
 
 ## Plan
 
