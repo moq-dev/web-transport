@@ -43,7 +43,7 @@ async fn system_roots_reject_self_signed_server() -> Result<()> {
 
     // The inner reason is platform-specific: webpki says UnknownIssuer, macOS' Security.framework says "not trusted".
     assert!(
-        matches!(&err, ClientError::Connection(noq::ConnectionError::TransportError(e)) if e.reason.starts_with("invalid peer certificate")),
+        matches!(&err, ClientError::Connection(noq::ConnectionError::TransportError(e)) if e.reason.contains("UnknownIssuer") || e.reason.contains("not trusted")),
         "{err:?}"
     );
 
