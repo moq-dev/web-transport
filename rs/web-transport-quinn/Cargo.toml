@@ -31,7 +31,7 @@ quinn = { version = "0.11", default-features = false, features = [
 ] }
 
 quinn-proto = { version = "0.11.19", default-features = false }
-rind = "0.5"
+rind = { version = "0.5", default-features = false }
 rind-rustls = "0.23.5"
 
 rustls = { version = "0.23", default-features = false, features = [

@@ -83,6 +83,8 @@ handle the error.
 For manually configured endpoints, replace `quinn::crypto::rustls::QuicClientConfig`,
 `QuicServerConfig` and `HandshakeData` with the same names under
 `web_transport_quinn::crypto`. `crypto::sha256()` returns a `Result`.
+`crypto::default_provider()`, `ResetKey::new` and `TokenKey::new` are infallible, and the
+`UnsupportedCpu` error variants are gone.
 Import rustls directly instead of through the feature-gated `quinn::rustls` re-export.
 Use `crypto::server_config(Arc::new(crypto))?` instead of
 `quinn::ServerConfig::with_crypto`, and `quinn::Endpoint::new` with
