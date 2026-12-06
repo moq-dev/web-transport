@@ -30,8 +30,9 @@ async fn system_roots_reject_self_signed_server() -> Result<()> {
         .await
         .expect_err("a self-signed certificate must not verify");
 
+    // The inner reason is platform-specific: webpki says UnknownIssuer, macOS' Security.framework says "not trusted".
     assert!(
-        matches!(&err, ClientError::Connection(quinn::ConnectionError::TransportError(e)) if e.reason.contains("UnknownIssuer")),
+        matches!(&err, ClientError::Connection(quinn::ConnectionError::TransportError(e)) if e.reason.starts_with("invalid peer certificate")),
         "{err:?}"
     );
 
