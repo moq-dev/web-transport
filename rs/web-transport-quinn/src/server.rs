@@ -19,7 +19,7 @@ use crate::{
 ///
 /// This is optional; advanced users may use [Server::new] directly.
 pub struct ServerBuilder {
-    provider: Result<crypto::Provider, crypto::UnsupportedCpu>,
+    provider: crypto::Provider,
     addr: std::net::SocketAddr,
     transport: quinn::TransportConfig,
     congestion_controller: Option<ControllerFactory>,
@@ -94,7 +94,7 @@ impl ServerBuilder {
         key: PrivateKeyDer<'static>,
     ) -> Result<quinn::ServerConfig, ServerError> {
         // Standard Quinn setup
-        let mut config = rustls::ServerConfig::builder_with_provider(self.provider.clone()?)
+        let mut config = rustls::ServerConfig::builder_with_provider(self.provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .with_no_client_auth()
             .with_single_cert(chain, key)?;

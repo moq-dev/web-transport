@@ -64,7 +64,7 @@ impl Client {
             ));
         }
 
-        let provider = default_crypto_provider()?;
+        let provider = web_transport_quinn::crypto::default_provider();
 
         let tls_builder = rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
@@ -181,15 +181,6 @@ impl Drop for Client {
         let _guard = RUNTIME.enter();
         self.inner.close(quinn::VarInt::from_u32(0), b"");
     }
-}
-
-// ---------------------------------------------------------------------------
-// Crypto provider selection and CPU support.
-// ---------------------------------------------------------------------------
-
-fn default_crypto_provider() -> Result<Arc<rustls::crypto::CryptoProvider>, WebTransportError> {
-    web_transport_quinn::crypto::default_provider()
-        .map_err(|e| WebTransportError::invalid(e.to_string()))
 }
 
 /// Verify with the OS trust store; Android falls back to webpki roots until initialized.
@@ -329,7 +320,7 @@ pub(crate) fn build_server_tls(
     let key = rustls::pki_types::PrivateKeyDer::try_from(private_key)
         .map_err(|e| WebTransportError::invalid(format!("invalid private key: {e}")))?;
 
-    let provider = default_crypto_provider()?;
+    let provider = web_transport_quinn::crypto::default_provider();
     let mut tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| WebTransportError::invalid(format!("TLS config: {e}")))?
