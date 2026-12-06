@@ -1111,8 +1111,6 @@ impl web_transport_trait::Session for Session {
 }
 
 impl Session {
-    // Open plus stream-header write, over owned arguments so the result can live in
-    // a retained future. Mirrors `open_uni`/`open_bi`, including the priority dance.
     // Max priority for the header so the application cannot queue lower-priority
     // data in front of it, then back to the default.
     async fn write_header(
@@ -1128,6 +1126,8 @@ impl Session {
         Ok(())
     }
 
+    // Open plus stream-header write, over owned arguments so the result can live in
+    // a retained future.
     async fn open_uni_owned(
         conn: quinn::Connection,
         header: Bytes,

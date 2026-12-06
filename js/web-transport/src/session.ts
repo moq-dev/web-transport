@@ -69,6 +69,8 @@ export interface TransportOptions {
 export interface SessionOptions extends WebTransportOptions, TransportOptions {
 	/** Skip all certificate verification. Only use for testing. */
 	serverCertificateDisableVerify?: boolean;
+	/** Subprotocols for WT-Available-Protocols negotiation, declared because TypeScript 5.9's DOM lib omits it. */
+	protocols?: string[];
 }
 
 export default class Session implements WebTransport {
