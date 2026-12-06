@@ -75,17 +75,16 @@ stateless resets and handshake tokens always use rind. The normal and build
 dependency graph contains no ring or aws-lc-rs; aws-lc-rs is a development dependency
 for interop tests. The `ring` and `aws-lc-rs` crate features have been removed.
 
-rind supports x86_64, aarch64 and 32-bit ARM. A CPU missing a required feature is
-rejected by the builders' finishing methods with `ClientError::UnsupportedCpu` or
-`ServerError::UnsupportedCpu`. `new()` stays infallible. This check also applies
-when the process installed another TLS provider, because endpoint keys use rind.
+rind supports x86_64, aarch64 and 32-bit ARM, with no runtime CPU check.
 `Client::default()` unwraps `with_system_roots()` and panics when it fails, such as
-on an unsupported CPU; use `ClientBuilder::new().with_system_roots()` to handle the
-error.
+on a host with no CA certificates; use `ClientBuilder::new().with_system_roots()` to
+handle the error.
 
 For manually configured endpoints, replace `quinn::crypto::rustls::QuicClientConfig`,
 `QuicServerConfig` and `HandshakeData` with the same names under
-`web_transport_quinn::crypto`. `crypto::default_provider()` and `crypto::sha256()` now return a `Result`.
+`web_transport_quinn::crypto`. `crypto::sha256()` returns a `Result`.
+`crypto::default_provider()`, `ResetKey::new` and `TokenKey::new` are infallible, and the
+`UnsupportedCpu` error variants are gone.
 Import rustls directly instead of through the feature-gated `quinn::rustls` re-export.
 Use `crypto::server_config(Arc::new(crypto))?` instead of
 `quinn::ServerConfig::with_crypto`, and `quinn::Endpoint::new` with
@@ -97,7 +96,7 @@ Those Quinn convenience methods require its ring or aws-lc-rs feature.
 use std::sync::Arc;
 use web_transport_quinn::{crypto, quinn};
 
-let provider = crypto::default_provider()?;
+let provider = crypto::default_provider();
 let verifier = rustls_platform_verifier::Verifier::new(provider.clone())?;
 
 let mut tls = rustls::ClientConfig::builder_with_provider(provider)
