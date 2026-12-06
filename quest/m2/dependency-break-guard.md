@@ -14,5 +14,5 @@ Recommended: commit `Cargo.lock`. Dependabot's weekly `cargo` group then updates
 
 - Maintainer: How should `main` be protected from a semver-compatible dependency release that breaks the build, as rind-rustls 0.23.4 did on 2026-11-29 (it now resolves fresh on every build)?
   - Commit Cargo.lock (Recommended) - Dependabot's weekly PR surfaces a break instead of `main`; reverses the 2024 choice to ignore it, which Cargo's 2023 guidance no longer backs
-  - Exact-pin rind and rind-rustls - also protects downstream fresh resolves, but forces consumers onto the same patch, and each rind-rustls fix needs a release here
+  - Exact-pin rind and rind-rustls - also protects downstream fresh resolves of those two, but leaves rustls itself floating (its 0.23.48 broke the build too), forces consumers onto the same patch, and each rind-rustls fix needs a release here
   - No guard - the next breaking release lands on `main` again and blocks every PR until a fix merges
