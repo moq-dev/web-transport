@@ -1533,7 +1533,7 @@ describe("Session integration (scripted peer)", () => {
 			// processed. The session must still be alive — an app-local cancel is not a
 			// peer protocol violation.
 			peer.send({ type: "ping_request", sequence: 1n });
-			await waitFor(() => peer.has("ping_response"), 5000);
+			await waitFor(() => peer.has("ping_response"));
 
 			await settle();
 			expect(rejections).toEqual([]);
@@ -1558,7 +1558,7 @@ describe("Session integration (scripted peer)", () => {
 				peer.send({ type: "stream", id, data: new Uint8Array(3), fin: false });
 			}
 			peer.send({ type: "ping_request", sequence: 1n });
-			await waitFor(() => peer.has("ping_response"), 5000);
+			await waitFor(() => peer.has("ping_response"));
 
 			await settle();
 			expect(rejections).toEqual([]);
@@ -1594,7 +1594,7 @@ describe("Session integration (scripted peer)", () => {
 				});
 			}
 			peer.send({ type: "ping_request", sequence: 1n });
-			await waitFor(() => peer.has("ping_response"), 5000);
+			await waitFor(() => peer.has("ping_response"));
 
 			await settle();
 			expect(rejections).toEqual([]);

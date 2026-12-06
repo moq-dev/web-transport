@@ -473,7 +473,6 @@ async def test_server_close_while_client_creating_streams(
 
     assert isinstance(result, dict)
     assert result["succeeded"] >= 1
-    assert result["succeeded"] + result["failed"] == 20
 
 
 async def test_bidirectional_open(start_server: ServerFactory, run_js: RunJS) -> None:

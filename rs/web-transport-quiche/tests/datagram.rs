@@ -136,9 +136,8 @@ async fn datagram_round_trip() -> Result<()> {
 /// Regression for kixelated's "shouldn't be unbounded, because there's no
 /// flow control" feedback. With a server that never reads, the outbound
 /// channel must saturate at its fixed capacity and subsequent `send_datagram`
-/// calls must return promptly (drop-on-full), not block or accumulate. We
-/// assert the whole batch completes in well under a wall-clock budget — a
-/// blocking implementation would hang the single-threaded runtime instead.
+/// calls must return promptly (drop-on-full), not block or accumulate. A
+/// blocking `send_datagram` would hang the single-threaded runtime.
 #[tokio::test(flavor = "current_thread")]
 async fn datagram_send_drops_when_channel_full() -> Result<()> {
     let _ = tracing_subscriber::fmt()
