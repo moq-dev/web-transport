@@ -53,8 +53,9 @@ not [initialized the verifier](https://github.com/rustls/rustls-platform-verifie
 error when it cannot, such as before the `Application` exists or when no `jni` 0.22
 `JavaVM` is registered in the process. The application must bundle the verifier's
 Kotlin component either way. This crate leaves noq's `platform-verifier` feature
-off; enable it on your own `noq` dependency to use
-`noq::ClientConfig::try_with_platform_verifier`.
+off. `noq::ClientConfig::try_with_platform_verifier` also needs Noq's ring or
+aws-lc-rs feature; without them, build the verifier on this crate's provider as
+the manual setup below shows.
 
 For an existing `noq::ClientConfig`, `Client::new(endpoint, config)` keeps
 the caller's endpoint and address handling. Set its ALPN to `h3`.
@@ -84,7 +85,8 @@ and `noq::Endpoint::new` with `crypto::endpoint_config()?` instead of
 `crypto::sha256()` now returns a `Result`.
 
 ```rust,no_run
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# #[tokio::main]
+# async fn main() -> Result<(), Box<dyn std::error::Error>> {
 use std::sync::Arc;
 use web_transport_noq::{crypto, noq};
 
