@@ -10,4 +10,4 @@ Run the `invariants` audit: `quest audit invariants` prints what it checks, what
 
 ## Required
 
-- [m2](/quest/m2/README.md) - the audit runs after it
+- [a1](/quest/a1/README.md) - the audit runs after it

@@ -10,4 +10,4 @@ Run the `ci` audit: `quest audit ci` prints what it checks, what each finding be
 
 ## Required
 
-- [m2](/quest/m2/README.md) - the audit runs after it
+- [a1](/quest/a1/README.md) - the audit runs after it
