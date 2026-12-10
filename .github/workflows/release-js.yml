@@ -52,7 +52,7 @@ jobs:
 
       - name: Install cross-compilation tools
         if: matrix.cross
-        uses: taiki-e/setup-cross-toolchain-action@v1.42.0
+        uses: taiki-e/setup-cross-toolchain-action@v1.43.1
         with:
           target: ${{ matrix.target }}
 
@@ -78,7 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: cachix/install-nix-action@v31.11.5
+      - uses: cachix/install-nix-action@v32.1.0
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -101,7 +101,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: cachix/install-nix-action@v31.11.5
+      - uses: cachix/install-nix-action@v32.1.0
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
 
