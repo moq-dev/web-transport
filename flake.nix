@@ -45,6 +45,9 @@
         quest-cli = quest.packages.${system}.default;
 
         tools = [
+          # On macOS the shell's apple-sdk puts xcbuild's xcrun ahead of Apple's, so
+          # /usr/bin/git, an xcrun shim, fails with "tool 'git' not found".
+          pkgs.git
           quest-cli
           rust-toolchain
           pkgs.cargo-shear
