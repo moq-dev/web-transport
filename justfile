@@ -9,16 +9,6 @@ export RUST_LOG := "debug"
 default:
   just --list
 
-# Install any required dependencies.
-setup:
-	# Install cargo-binstall for faster tool installation.
-	cargo install cargo-binstall
-	just setup-tools
-
-# A separate entrypoint for CI.
-setup-tools:
-	cargo binstall -y cargo-edit cargo-hack cargo-shear cargo-sort cargo-upgrades wasm-bindgen-cli
-
 # Run the CI checks
 check:
 	quest check
@@ -186,10 +176,3 @@ clean:
 		echo "==> cleaning ${wt}"
 		(cd "$wt" && just clean) || echo "    (skipped: just clean failed in ${wt})"
 	done
-
-# Upgrade any tooling
-upgrade:
-	rustup upgrade
-
-	# Requires: cargo install cargo-upgrades cargo-edit
-	cargo upgrade
