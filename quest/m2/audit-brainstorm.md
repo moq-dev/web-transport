@@ -7,7 +7,3 @@ Run the `brainstorm` audit: `quest audit brainstorm` prints what it checks, what
 ## Audit
 
 - brainstorm
-
-## Required
-
-- [a1](/quest/a1/README.md) - the audit runs after it
