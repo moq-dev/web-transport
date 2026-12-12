@@ -76,12 +76,11 @@ test:
 	# The Node polyfill's tests load its native module.
 	bun run --cwd js/web-transport build
 	bun run --cwd js/web-transport test
-	# The build regenerates the loader; it must match the committed copy.
-	git diff --exit-code HEAD -- js/web-transport/napi.cjs js/web-transport/napi.d.cts
 
-# Run the checks and tests the pre-push hook runs; `test` also fails if the regenerated Node loader differs from HEAD.
+# Run the checks and tests before pushing, then fail if the regenerated Node loader differs from HEAD.
 # Leaves out the Kotlin, Python, Swift, Node-runtime, and browser tests: they need a JVM, a wheel build, macOS, or Chromium.
 ci: check test
+	git diff --exit-code HEAD -- js/web-transport/napi.cjs js/web-transport/napi.d.cts
 
 # Automatically fix some issues.
 fix:
