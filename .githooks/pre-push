@@ -8,7 +8,7 @@ while read -r _ sha _ _; do
 	case $sha in *[!0]*) pushes=true ;; esac
 done
 $pushes || exit 0
-# A branch from before the recipe, which pull request CI still checks, has none to run.
+# A branch from before the recipe has none to run, and nothing else checks its push.
 if ! grep -Eq '^ci([[:space:]]|:)' justfile 2>/dev/null; then
 	echo "pre-push: this checkout has no just ci recipe; merge the default branch to check pushes here" >&2
 	exit 0
