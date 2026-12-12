@@ -27,7 +27,7 @@ impl Endpoints {
     fn new() -> Result<Self> {
         let key = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()])?;
         let cert = CertificateDer::from(key.cert.der().to_vec());
-        let provider = crypto::default_provider()?;
+        let provider = crypto::default_provider();
         let mut tls = rustls::ServerConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .with_no_client_auth()

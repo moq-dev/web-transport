@@ -5,9 +5,9 @@ Cross-platform WebTransport + HTTP/3 + QUIC + QMux library (`rs/` Rust crates, `
 CI runs no checks on pull requests, so run these before pushing, inside the Nix dev shell so tooling matches the pinned versions:
 
 ```bash
-nix develop --command just check  # lint, formatting, compile checks
-nix develop --command just test   # Rust and WASM tests
-nix develop --command just fix    # auto-fix formatting/lints
+just check  # lint, formatting, compile checks
+just test   # Rust and WASM tests
+just fix    # auto-fix formatting/lints
 ```
 
 JavaScript/TypeScript uses Bun (never npm, pnpm, or Yarn).
@@ -17,5 +17,10 @@ JavaScript/TypeScript uses Bun (never npm, pnpm, or Yarn).
 - Shared protocol or public API changes must update all affected backends, wrappers, bindings (`py/`, `kt/`, `swift/`), examples, and READMEs in the same PR.
 - WASM builds require `--cfg=web_sys_unstable_apis` (configured in `.cargo/config.toml`); preserve native and `wasm32` conditional compilation in the platform router.
 - Read nested `AGENTS.md` before editing [`rs/`](rs/AGENTS.md), [`js/`](js/AGENTS.md), or [`rs/web-transport-ffi/`](rs/web-transport-ffi/AGENTS.md).
+
+# Upstreams & Downstreams
+
+- **Upstreams**: `kixel-ai/rind` (`rind`, `rind-rustls`) and `kixel-ai/quest`.
+- **Downstreams**: `moq-dev/moq` and `kixel-ai/kixel.ai` (private), and transitively `moq-dev/moq.pro` (private), `moq-dev/studio`, `moq-dev/moq.dev`, `moq-dev/hang.live`, and `kixel-ai/code` (private).
 
 Quests: before any work, run `quest context` and follow it, unless this session already holds its rules.

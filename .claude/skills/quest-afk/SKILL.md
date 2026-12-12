@@ -1,6 +1,6 @@
 ---
 name: quest-afk
-description: Keep this session's work going while the user is away, taking your recommendations and deferring merge picks until they return. Use when the user says afk, afk merge, or afk soon.
+description: Use when the user says afk or afk soon, to keep non-prompted work running and queue every user prompt for their return. Not for taking decisions on the user's behalf.
 ---
 
 Run `quest skill afk` and follow its output.

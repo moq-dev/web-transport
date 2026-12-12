@@ -79,6 +79,10 @@ test:
 	# The build regenerates the loader; it must match the committed copy.
 	git diff --exit-code HEAD -- js/web-transport/napi.cjs js/web-transport/napi.d.cts
 
+# Run the checks and tests the pre-push hook runs; `test` also fails if the regenerated Node loader differs from HEAD.
+# Leaves out the Kotlin, Python, Swift, Node-runtime, and browser tests: they need a JVM, a wheel build, macOS, or Chromium.
+ci: check test
+
 # Automatically fix some issues.
 fix:
 	cargo fix --allow-staged --allow-dirty --workspace --all-targets --all-features
