@@ -571,6 +571,7 @@ class Server:
             reraise(e)
 
     async def wait_closed(self) -> None:
+        """Wait for all connections to shut down cleanly."""
         await self._inner.wait_closed()
 
     @property
