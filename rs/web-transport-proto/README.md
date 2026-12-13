@@ -60,8 +60,9 @@ generic `wt-available-protocols` entry for the same reason. Pseudo-headers canno
 be inserted into `HeaderMap`. Encoding validates the entire response before
 writing bytes, including the existing 16 KiB encoded and decoded size bounds.
 QPACK encoding supports visible ASCII header values, with internal tabs allowed;
-unsupported bytes and leading/trailing whitespace return
-`ConnectError::InvalidHttpHeaderValue`.
+unsupported bytes (including non-ASCII UTF-8 such as `Montréal`, whichever `http` 1.x
+release resolves) and leading/trailing whitespace return
+`ConnectError::InvalidHttpHeaderValue`, for both encoding and decoding.
 
 `decode` and `read` return well-formed responses of any status. Native consumers
 establish sessions only for 200 and retain the complete response in a structured
