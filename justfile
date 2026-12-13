@@ -20,33 +20,27 @@ setup-tools:
 	cargo binstall -y cargo-edit cargo-hack cargo-shear cargo-sort cargo-upgrades wasm-bindgen-cli
 
 # Run the CI checks
-check:
+check: lint check-static
+
+# Lint every Rust target, natively and for WASM. `just ci` lints during its test build instead.
+lint:
+	cargo clippy --workspace --all-targets --all-features -- -D warnings
+	cargo clippy --target wasm32-unknown-unknown -p web-transport --all-targets --all-features -- -D warnings
+	cargo clippy --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features -- -D warnings
+
+# The checks other than clippy.
+[private]
+check-static:
 	quest check
 
-	cargo check --workspace --all-targets --all-features
-	cargo clippy --workspace --all-targets --all-features -- -D warnings
+	# Make sure the formatting is correct.
+	cargo fmt --all --check
 
 	# Rustdoc warnings fail the build. Setting RUSTDOCFLAGS replaces build.rustdocflags
 	# from .cargo/config.toml, so the wasm cfg is repeated here.
 	RUSTDOCFLAGS="--cfg=web_sys_unstable_apis -D warnings" cargo doc --workspace --no-deps --all-features
 
-	# Do the same but explicitly use the WASM target.
-	cargo check --target wasm32-unknown-unknown -p web-transport --all-targets --all-features
-	cargo check --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features
-	cargo clippy --target wasm32-unknown-unknown -p web-transport --all-targets --all-features -- -D warnings
-	cargo clippy --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features -- -D warnings
-
-	# Make sure the formatting is correct.
-	cargo fmt --all --check
-
 	# requires: cargo install cargo-hack
-	cargo hack check --feature-powerset --workspace --keep-going --exclude web-transport-node --exclude web-transport-iroh
-	# Iroh's features only forward to iroh and gate no code here, so its powerset
-	# (36 runs) would test iroh's feature combinations rather than ours. Move it
-	# back into the powerset if it gains `cfg(feature)` code.
-	cargo hack check --each-feature -p web-transport-iroh --keep-going
-	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport --keep-going
-	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport-wasm --keep-going
 	# Each package's examples and tests on their own, so workspace feature unification
 	# cannot hide a feature a single package forgets to enable.
 	cargo hack check --workspace --all-targets --keep-going
@@ -62,8 +56,22 @@ check:
 	bun run check
 	bun run --filter '*' check
 
+# Check every feature combination; slow, so the nightly workflow runs it instead of `just check`.
+check-powerset:
+	# requires: cargo install cargo-hack
+	cargo hack check --feature-powerset --workspace --keep-going --exclude web-transport-node --exclude web-transport-iroh
+	# Iroh's features only forward to iroh and gate no code here, so its powerset
+	# (36 runs) would test iroh's feature combinations rather than ours. Move it
+	# back into the powerset if it gains `cfg(feature)` code.
+	cargo hack check --each-feature -p web-transport-iroh --keep-going
+	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport --keep-going
+	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport-wasm --keep-going
+
 # Run any CI tests
-test:
+test: test-rust test-js
+
+[private]
+test-rust:
 	cargo test --workspace --all-targets --all-features
 	cargo test --target wasm32-unknown-unknown -p web-transport --all-targets --all-features
 	cargo test --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features
@@ -74,6 +82,8 @@ test:
 	cargo test --target wasm32-unknown-unknown -p web-transport --doc --all-features
 	cargo test --target wasm32-unknown-unknown -p web-transport-wasm --doc --all-features
 
+[private]
+test-js:
 	bun run --cwd js/qmux test
 	bun run --cwd js/qmux test:interop
 
@@ -83,7 +93,11 @@ test:
 
 # Run the checks and tests before pushing, then fail if the regenerated Node loader differs from HEAD.
 # Leaves out the Kotlin, Python, Swift, Node-runtime, and browser tests: they need a JVM, a wheel build, macOS, or Chromium.
-ci: check test
+# Clippy wraps the Rust test build of workspace crates, linting and compiling each in one pass instead of
+# running `just lint` first; build.warnings=deny fails it on any warning, like `-D warnings`.
+ci: check-static
+	RUSTC_WORKSPACE_WRAPPER=clippy-driver CARGO_BUILD_WARNINGS=deny just test-rust
+	just test-js
 	git diff --exit-code HEAD -- js/web-transport/napi.cjs js/web-transport/napi.d.cts
 
 # Automatically fix some issues.
