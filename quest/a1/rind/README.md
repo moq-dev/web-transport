@@ -12,8 +12,8 @@ Decided with the maintainer on 2026-11-06 (planning interview, following moq's [
 
 - rind only: one provider, no exclusion gate. rind's MIGRATE.md advises libraries to keep their old backend as the default. The maintainer chose rind only anyway, and planned rind support for every target ring or aws-lc-rs builds (except wasm) in rind's own tree instead.
 - Switch now, without waiting on rind's new targets. Every target this repo releases (Linux, macOS, Windows, iOS and Android on x86_64/aarch64/armv7) is one rind supports today.
-- A CPU rind refuses is an error at a builder's finishing method (a new `UnsupportedCpu` variant), not a panic. `new()` stays infallible. A rustls provider the process already installed is still used first, but the CPU check runs before any rind primitive the crate uses directly.
-- One child per crate. Each removes its own crate's features and updates its README, feature docs and CPU requirements inline. There is no separate docs page.
+- No CPU check: rind 0.4 dropped its runtime CPU check ([kixel-ai/rind#696](https://github.com/kixel-ai/rind/pull/696)) and runs on every CPU of each target, so there is no `UnsupportedCpu` error. This replaces the 2026-11-06 decision that a refused CPU is an `UnsupportedCpu` error at a builder's finishing method, made while rind still checked CPUs at runtime; [#611](https://github.com/moq-dev/web-transport/pull/611) applied it to web-transport-quinn.
+- One child per crate. Each removes its own crate's features and updates its README and feature docs inline. There is no separate docs page.
 - iroh-relay's `server` feature still enables ring. web-transport-iroh doesn't use it.
 
 The epic's own work, once every child has merged:
@@ -27,6 +27,6 @@ Decision prompts (✅ chosen):
 - Library policy, given MIGRATE.md: ✅ rind only, and plan rind support for every target ring or aws-lc-rs builds, minus wasm, in kixel-ai/rind / rind default / opt-in rind.
 - Crates: ✅ every crate / only qmux / all but iroh.
 - Order: wait for rind targets / ✅ switch now.
-- CPU refusal: ✅ error at finish / fallible `new()` / panic.
+- CPU refusal: ✅ error at finish / fallible `new()` / panic. Superseded: rind no longer refuses CPUs.
 - Split: ✅ a1 epic, per crate / one quest / a2 epic.
 - Docs: ✅ inline only / migration page.

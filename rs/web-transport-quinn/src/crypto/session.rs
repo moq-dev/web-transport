@@ -2,7 +2,7 @@
 // Copyright (c) 2018 The quinn Developers, licensed under MIT OR Apache-2.0.
 // The upstream MIT license is included in LICENSE-MIT beside this file.
 
-use super::{check_cpu, ConfigError};
+use super::ConfigError;
 use bytes::BytesMut;
 use quinn_proto::{
     crypto::{
@@ -89,7 +89,11 @@ impl crypto::Session for TlsSession {
     }
 
     fn read_handshake(&mut self, buf: &[u8]) -> Result<bool, TransportError> {
-        self.inner.read_hs(buf).map_err(|e| {
+        // Quinn's `read_handshake` passes no packet space, so `read_hs_in_space` can't be
+        // called here; quinn-proto's own rustls session still uses `read_hs`.
+        #[allow(deprecated)]
+        let result = self.inner.read_hs(buf);
+        result.map_err(|e| {
             if let Some(alert) = self.inner.alert() {
                 TransportError {
                     code: TransportErrorCode::crypto(alert.into()),
@@ -309,7 +313,9 @@ impl TryFrom<Arc<rustls::ClientConfig>> for QuicClientConfig {
     type Error = ConfigError;
 
     fn try_from(inner: Arc<rustls::ClientConfig>) -> Result<Self, Self::Error> {
-        check_cpu()?;
+        // Checked before rustls's own validation, which rejects a missing suite with a generic error.
+        let initial = initial_suite_from_provider(inner.crypto_provider())
+            .ok_or(ConfigError::NoInitialCipherSuite)?;
         // Validation must not take a single-use ticket from the caller's session cache.
         let mut validation = (*inner).clone();
         validation.resumption = rustls::client::Resumption::disabled();
@@ -319,11 +325,7 @@ impl TryFrom<Arc<rustls::ClientConfig>> for QuicClientConfig {
             ServerName::try_from("localhost").unwrap(),
             Vec::new(),
         )?;
-        Ok(Self {
-            initial: initial_suite_from_provider(inner.crypto_provider())
-                .ok_or(ConfigError::NoInitialCipherSuite)?,
-            inner,
-        })
+        Ok(Self { initial, inner })
     }
 }
 
@@ -348,13 +350,11 @@ impl TryFrom<Arc<rustls::ServerConfig>> for QuicServerConfig {
     type Error = ConfigError;
 
     fn try_from(inner: Arc<rustls::ServerConfig>) -> Result<Self, Self::Error> {
-        check_cpu()?;
+        // Checked before rustls's own validation, which rejects a missing suite with a generic error.
+        let initial = initial_suite_from_provider(inner.crypto_provider())
+            .ok_or(ConfigError::NoInitialCipherSuite)?;
         rustls::quic::ServerConnection::new(inner.clone(), Version::V1, Vec::new())?;
-        Ok(Self {
-            initial: initial_suite_from_provider(inner.crypto_provider())
-                .ok_or(ConfigError::NoInitialCipherSuite)?,
-            inner,
-        })
+        Ok(Self { initial, inner })
     }
 }
 
