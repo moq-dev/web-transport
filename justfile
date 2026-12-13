@@ -18,6 +18,11 @@ lint:
 	cargo clippy --target wasm32-unknown-unknown -p web-transport --all-targets --all-features -- -D warnings
 	cargo clippy --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features -- -D warnings
 
+# Check before tools such as cargo-hack can refresh a stale lockfile.
+[private]
+check-lock:
+	cargo metadata --locked --format-version 1 > /dev/null
+
 # The checks other than clippy.
 [private]
 check-static:
@@ -51,7 +56,7 @@ check-static:
 	bun run --filter '*' check
 
 # Check every feature combination; slow, so the nightly workflow runs it instead of `just check`.
-check-powerset:
+check-powerset: check-lock
 	# requires: cargo install cargo-hack
 	cargo hack check --feature-powerset --workspace --keep-going --exclude web-transport-node --exclude web-transport-iroh
 	# Iroh's features only forward to iroh and gate no code here, so its powerset
@@ -92,7 +97,7 @@ test-js:
 # Leaves out the Kotlin, Python, Swift, Node-runtime, and browser tests: they need a JVM, a wheel build, macOS, or Chromium.
 # Clippy wraps the Rust test build of workspace crates, linting and compiling each in one pass instead of
 # running `just lint` first; build.warnings=deny fails it on any warning, like `-D warnings`.
-ci: check-static
+ci: check-lock check-static
 	RUSTC_WORKSPACE_WRAPPER=clippy-driver CARGO_BUILD_WARNINGS=deny just test-rust
 	just test-js
 	git diff --exit-code HEAD -- js/web-transport/napi.cjs js/web-transport/napi.d.cts
