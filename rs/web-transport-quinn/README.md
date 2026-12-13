@@ -75,13 +75,10 @@ stateless resets and handshake tokens always use rind. The normal and build
 dependency graph contains no ring or aws-lc-rs; aws-lc-rs is a development dependency
 for interop tests.
 
-rind supports x86_64, aarch64 and 32-bit ARM. A CPU missing a required feature is
-rejected by the builders' finishing methods with `ClientError::UnsupportedCpu` or
-`ServerError::UnsupportedCpu`. `new()` stays infallible. This check also applies
-when the process installed another TLS provider, because endpoint keys use rind.
+rind supports x86_64, aarch64 and 32-bit ARM, with no runtime CPU check.
 `Client::default()` unwraps `with_system_roots()` and panics when it fails, such as
-on an unsupported CPU; use `ClientBuilder::new().with_system_roots()` to handle the
-error.
+on a host with no CA certificates; use `ClientBuilder::new().with_system_roots()` to
+handle the error.
 
 Manually configured endpoints use `QuicClientConfig`, `QuicServerConfig` and
 `HandshakeData` from `web_transport_quinn::crypto` in place of Quinn's
@@ -90,15 +87,14 @@ the feature-gated `quinn::rustls` re-export. Build server configs with
 `crypto::server_config(Arc::new(crypto))?` and endpoints with `quinn::Endpoint::new`
 and `crypto::endpoint_config()?`: Quinn's `ServerConfig::with_crypto`,
 `Endpoint::client` and `Endpoint::server` require its ring or aws-lc-rs feature.
-`crypto::default_provider()` and `crypto::sha256()` return a `Result`, failing on
-an unsupported CPU.
+`crypto::sha256()` returns a `Result`; `crypto::default_provider()` is infallible.
 
 ```rust,no_run
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 use std::sync::Arc;
 use web_transport_quinn::{crypto, quinn};
 
-let provider = crypto::default_provider()?;
+let provider = crypto::default_provider();
 let verifier = rustls_platform_verifier::Verifier::new(provider.clone())?;
 
 let mut tls = rustls::ClientConfig::builder_with_provider(provider)

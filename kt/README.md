@@ -12,9 +12,12 @@ See the [package and backend selection guide](../PACKAGE-SELECTION.md) for alter
 // build.gradle.kts
 dependencies {
     implementation("dev.moq:web-transport:0.1.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 }
 ```
+
+The library is built with Kotlin 2.4, so consumers compile with Kotlin 2.3 or newer.
+Android consumers need `minSdk` 24 or higher.
 
 ## Certificate verification
 
@@ -53,7 +56,7 @@ just test-kotlin
 ./kt/gradlew -p kt :web-transport:assemble
 ```
 
-`kt/scripts/check.sh` uses the checksum-pinned Gradle 8.10.2 wrapper, builds
+`kt/scripts/check.sh` uses the checksum-pinned Gradle wrapper, builds
 `web-transport-ffi` in release mode for the host, regenerates UniFFI Kotlin
 bindings, and stages the host library in the JNA resource layout. Missing tools
 or an unsupported host fail the command. This focused smoke supports Linux GNU
@@ -69,9 +72,8 @@ checks JNA extraction, connects a loopback client/server on an ephemeral port,
 exchanges a bidirectional stream, and closes sessions and endpoints. Fresh test
 credentials live under `.tmp/` and are removed on exit; the loopback client
 disables certificate verification. No publishing or Android SDK is required.
-The independent Kotlin/JVM PR job runs this same command on Linux and uploads
-JUnit XML and HTML results. Other staged platform libraries are preserved. The
-release matrix and packaging remain separate.
+Other staged platform libraries are preserved. The release matrix and packaging
+remain separate.
 
 After staging with `just test-kotlin`, rerun through that command so test
 credentials are regenerated. Results are in
@@ -85,17 +87,17 @@ after explicit lifecycle cleanup.
 
 The Android target is opt-in via `-Pandroid.enabled=true`. Local dev without the Android SDK still builds the JVM variant.
 
-With the Android target enabled and the bindings staged, `:r8-check:checkKeepRules` minifies a consumer app with R8 and fails if it removed or renamed anything in the JNA, UniFFI, or verifier packages. The Kotlin release workflow runs it on every PR that touches `kt/` or the FFI crate.
+With the Android target enabled and the bindings staged, `:r8-check:checkKeepRules` minifies a consumer app with R8 and fails if it removed or renamed anything in the JNA, UniFFI, or verifier packages. The Kotlin release workflow runs it on every `web-transport-ffi-v*` tag.
 
 ## Layout
 
 ```
 kt/
   build.gradle.kts          Root config (group, version)
-  settings.gradle.kts       include(":web-transport"), pins AGP version
-  gradle.properties         Defaults: version, android.useAndroidX, etc.
+  settings.gradle.kts       include(":web-transport"), pins the Android plugin versions
+  gradle.properties         Defaults: version, source-set hierarchy, verifier pin
   web-transport/
-    build.gradle.kts        KMP plugin, jvm() always, androidTarget() conditional
+    build.gradle.kts        KMP plugin, jvm() always, Android target conditional
     consumer-rules.pro      R8 keep rules for JNA, the UniFFI bindings, and the verifier
     src/
       commonMain/           Public Kotlin facade (reserved for future K/N)
@@ -124,6 +126,5 @@ malformed or reserved generic fields fail before consuming the request.
 
 ## Native crypto
 
-The native library follows web-transport-quinn's TLS provider selection and CPU
-requirements; see [its crypto section](https://github.com/moq-dev/web-transport/blob/main/rs/web-transport-quinn/README.md#crypto).
-Constructing a client or server on an unsupported CPU throws `WebTransportException`.
+The native library follows web-transport-quinn's TLS provider selection and supported
+CPUs; see [its crypto section](https://github.com/moq-dev/web-transport/blob/main/rs/web-transport-quinn/README.md#crypto).

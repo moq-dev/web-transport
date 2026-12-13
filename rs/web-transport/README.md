@@ -134,6 +134,6 @@ every browser. Raw QUIC sessions have no CONNECT response.
 
 ## Native crypto
 
-The native backend's TLS provider and CPU requirements are described in
+The native backend's TLS provider and supported CPUs are described in
 [web-transport-quinn](../web-transport-quinn/README.md#crypto); advanced native callers
 use its `crypto` module. WASM uses the browser's TLS and does not depend on rind.

@@ -46,7 +46,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Standard Quinn setup
     let mut config = rustls::ServerConfig::builder_with_provider(
-        web_transport_quinn::crypto::default_provider()?,
+        web_transport_quinn::crypto::default_provider(),
     )
     .with_protocol_versions(&[&rustls::version::TLS13])?
     .with_no_client_auth()

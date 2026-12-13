@@ -14,4 +14,4 @@ The v0.3.0 archive cannot compile:
 - The generated Swift declares types such as `enum WebTransportError` without `public`; check UniFFI's Swift visibility settings so package consumers can use them.
 - `swift/Package.swift` declares `.iOS(.v15)` while `release-swift.yml` builds with `IPHONEOS_DEPLOYMENT_TARGET` 16.0; align them.
 - `swift/scripts/package.sh`'s `--release-url` cannot work: its first `sed -e` replaces `REPLACE_VERSION` before the third, whose pattern contains it, runs. No caller passes it; drop it along with the unused `WORKSPACE_DIR` and the `--bindings-dir` default no caller relies on.
-- Build the packaged archive on macOS in `release-swift.yml`, including its PR smoke run, and update the Swift README's install section to match.
+- Compile the packaged archive as a path dependency on macOS in `release-swift.yml` before attaching it, and in a local check (`just test-swift` or a sibling recipe) since pull requests run no CI; update the Swift README's install section to match.

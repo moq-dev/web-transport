@@ -68,6 +68,5 @@ generated bindings; Rust callers pass every argument.
 
 ## Crypto
 
-TLS provider selection and CPU requirements follow
-[web-transport-quinn](../web-transport-quinn/README.md#crypto). Constructing a
-client or server on an unsupported CPU fails with `WebTransportError`.
+TLS provider selection and supported CPUs follow
+[web-transport-quinn](../web-transport-quinn/README.md#crypto).

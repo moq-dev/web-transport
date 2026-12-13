@@ -56,8 +56,7 @@ cancellation after stopping the test process group. Test output remains in
 fails after 120 seconds if a native call hangs, allowing five seconds for graceful
 termination before forcing exit. Interrupted runs may have partial logs and no XML;
 unbuffered phase messages identify the last lifecycle operation. The command leaves `Package.swift` and
-developer-generated bindings untouched. The independent `Swift runtime` PR job
-runs this command on macOS for every PR, including shared Rust and build changes.
+developer-generated bindings untouched.
 It does not publish or test the release XCFramework platform matrix or iOS simulators.
 
 To compute the XCFramework checksum yourself for a local `Package.swift` edit:
@@ -91,6 +90,5 @@ malformed or reserved generic fields fail before consuming the request.
 
 ## Native crypto
 
-The native library follows web-transport-quinn's TLS provider selection and CPU
-requirements; see [its crypto section](https://github.com/moq-dev/web-transport/blob/main/rs/web-transport-quinn/README.md#crypto).
-Constructing a client or server on an unsupported CPU throws `WebTransportError`.
+The native library follows web-transport-quinn's TLS provider selection and supported
+CPUs; see [its crypto section](https://github.com/moq-dev/web-transport/blob/main/rs/web-transport-quinn/README.md#crypto).

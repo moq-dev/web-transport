@@ -222,9 +222,6 @@ leaked handles and reports the last completed phase. Temporary files and timed-o
 process groups are removed; no registry publishing is needed. OpenSSL generates a
 short-lived test certificate.
 
-The independent Node runtime PR workflow runs this command on Linux for every pull
-request to `main`, including changes to shared Rust code and build/workflow files.
-
 `bun run --cwd js/web-transport build` builds the native module and its JavaScript
 wrapper. Packing or publishing runs `build:js` through `prepack`, so the package
 exports JavaScript and declarations from `dist/` without requiring a TypeScript
@@ -237,6 +234,5 @@ MIT OR Apache-2.0
 
 ## Native crypto
 
-The native library follows web-transport-quinn's TLS provider selection and CPU
-requirements; see [its crypto section](https://github.com/moq-dev/web-transport/blob/main/rs/web-transport-quinn/README.md#crypto).
-Constructing a client or server on an unsupported CPU throws.
+The native library follows web-transport-quinn's TLS provider selection and supported
+CPUs; see [its crypto section](https://github.com/moq-dev/web-transport/blob/main/rs/web-transport-quinn/README.md#crypto).
