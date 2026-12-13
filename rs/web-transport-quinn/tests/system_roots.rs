@@ -30,8 +30,10 @@ async fn system_roots_reject_self_signed_server() -> Result<()> {
         .await
         .expect_err("a self-signed certificate must not verify");
 
+    // Platform verifiers word the rejection differently: Linux reports `UnknownIssuer`, macOS
+    // an `Other` "not trusted" error, so match on the certificate rejection itself.
     assert!(
-        matches!(&err, ClientError::Connection(quinn::ConnectionError::TransportError(e)) if e.reason.contains("UnknownIssuer")),
+        matches!(&err, ClientError::Connection(quinn::ConnectionError::TransportError(e)) if e.reason.starts_with("invalid peer certificate")),
         "{err:?}"
     );
 
