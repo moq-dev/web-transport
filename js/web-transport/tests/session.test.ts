@@ -119,22 +119,16 @@ test("a failed TLS connection rejects ready and closed with a session error", as
 
 for (const cancel of [false, true]) {
 	test(`getStats rejects and reliability stays pending after a ${cancel ? "close while connecting" : "failed connection"}`, async () => {
-		// The loopback's self-signed certificate fails verification. A close while connecting uses its own
-		// peer, so the shared server never queues the abandoned session for another test.
-		const child = cancel
-			? Bun.spawn([peerExecutable], {
-					env: { ...process.env, WEB_TRANSPORT_TEST_PEM: pem.toString() },
-					stdout: "pipe",
-				})
-			: undefined;
+		// The loopback's self-signed certificate fails verification. A close while connecting targets a
+		// silent socket, so it must settle without waiting for a handshake that never completes.
+		const silent = cancel ? createSocket("udp4") : undefined;
 		try {
 			let target = url;
-			if (child) {
-				const { value } = await child.stdout.getReader().read();
-				if (!value) throw new Error("peer did not print its address");
-				target = new TextDecoder().decode(value).trim();
+			if (silent) {
+				await new Promise<void>((resolve) => silent.bind(0, "127.0.0.1", resolve));
+				target = `https://127.0.0.1:${silent.address().port}`;
 			}
-			const client = new Session(target, { serverCertificateDisableVerify: cancel });
+			const client = new Session(target, { serverCertificateDisableVerify: cancel, idleTimeout: 1000 });
 			expect(client.reliability).toBe("pending");
 			const stats = client.getStats().then(
 				() => {
@@ -142,15 +136,16 @@ for (const cancel of [false, true]) {
 				},
 				(err: unknown) => err,
 			);
-			if (cancel) client.close();
-			await client.ready.catch(() => {});
+			if (cancel) {
+				client.close({ closeCode: 7, reason: "cancel" });
+				expect(await client.closed).toEqual({ closeCode: 7, reason: "cancel" });
+			}
 			const err = await stats;
 			expect(err).toBeInstanceOf(DOMException);
 			expect((err as DOMException).name).toBe("InvalidStateError");
 			expect(client.reliability).toBe("pending");
 		} finally {
-			child?.kill();
-			await child?.exited;
+			await new Promise<void>((resolve) => (silent ? silent.close(resolve) : resolve()));
 		}
 	});
 }

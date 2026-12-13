@@ -113,6 +113,8 @@ export default class Session implements WebTransport {
 	#reliability: ReliabilityMode = "pending";
 	#failed = false;
 	#pendingClose: { closeCode: number; reason: string } | undefined;
+	// Settles the lifecycle promises when close() cancels a connect still in progress.
+	#cancelConnect: ((info: WebTransportCloseInfo) => void) | undefined;
 	#incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream> | undefined;
 	#incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>> | undefined;
 
@@ -168,19 +170,23 @@ export default class Session implements WebTransport {
 				keepAliveInterval: options?.keepAliveInterval,
 			});
 
+			this.#cancelConnect = (info) => {
+				// The spec fails a session closed while connecting.
+				this.#failed = true;
+				const error = new Error("session closed before connect");
+				connected.reject(error);
+				ready.reject(error);
+				closed.resolve(info);
+			};
+
 			const connectOptions = options?.protocols ? { protocols: options.protocols } : null;
 
 			client
 				.connect(url, connectOptions)
 				.then((session) => {
-					// Check if close() was called before connect completed.
+					// close() already settled the lifecycle while connecting; close the native session too.
 					if (this.#pendingClose) {
-						// The spec fails a session closed while connecting.
-						this.#failed = true;
 						session.close(this.#pendingClose.closeCode, this.#pendingClose.reason);
-						connected.reject(new Error("session closed before connect"));
-						closed.resolve(this.#pendingClose);
-						ready.reject(new Error("session closed before connect"));
 						return;
 					}
 
@@ -279,9 +285,10 @@ export default class Session implements WebTransport {
 		const reason = info?.reason ?? "";
 		if (this.#session) {
 			this.#session.close(closeCode, reason);
-		} else {
-			// Connect hasn't completed yet — flag for when it does.
+		} else if (!this.#pendingClose) {
+			// Connect hasn't completed yet: settle now, and close the native session once it arrives.
 			this.#pendingClose = { closeCode, reason };
+			this.#cancelConnect?.(this.#pendingClose);
 		}
 	}
 
