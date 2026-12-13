@@ -9,19 +9,8 @@ use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use web_transport_noq::{noq, ClientBuilder, ClientError, ServerBuilder};
 use web_transport_proto::ConnectRequest;
 
-/// With both crypto features enabled — as `--all-features` does — the crate cannot
-/// pick a provider for us, so the test installs one.
-fn install_crypto_provider() {
-    #[cfg(all(feature = "aws-lc-rs", feature = "ring"))]
-    {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    }
-}
-
 #[tokio::test]
 async fn system_roots_reject_self_signed_server() -> Result<()> {
-    install_crypto_provider();
-
     let CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec!["localhost".into(), "127.0.0.1".into()])?;
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KeyPair::serialize_der(
