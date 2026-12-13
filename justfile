@@ -64,7 +64,10 @@ check-powerset:
 	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport-wasm --keep-going
 
 # Run any CI tests
-test:
+test: test-rust test-js
+
+[private]
+test-rust:
 	cargo test --workspace --all-targets --all-features
 	cargo test --target wasm32-unknown-unknown -p web-transport --all-targets --all-features
 	cargo test --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features
@@ -75,6 +78,8 @@ test:
 	cargo test --target wasm32-unknown-unknown -p web-transport --doc --all-features
 	cargo test --target wasm32-unknown-unknown -p web-transport-wasm --doc --all-features
 
+[private]
+test-js:
 	bun run --cwd js/qmux test
 	bun run --cwd js/qmux test:interop
 
@@ -84,10 +89,11 @@ test:
 
 # Run the checks and tests before pushing, then fail if the regenerated Node loader differs from HEAD.
 # Leaves out the Kotlin, Python, Swift, Node-runtime, and browser tests: they need a JVM, a wheel build, macOS, or Chromium.
-# Clippy wraps the test build of workspace crates, linting and compiling each in one pass instead of
+# Clippy wraps the Rust test build of workspace crates, linting and compiling each in one pass instead of
 # running `just lint` first; build.warnings=deny fails it on any warning, like `-D warnings`.
 ci: check-static
-	RUSTC_WORKSPACE_WRAPPER=clippy-driver CARGO_BUILD_WARNINGS=deny just test
+	RUSTC_WORKSPACE_WRAPPER=clippy-driver CARGO_BUILD_WARNINGS=deny just test-rust
+	just test-js
 	git diff --exit-code HEAD -- js/web-transport/napi.cjs js/web-transport/napi.d.cts
 
 # Automatically fix some issues.
