@@ -23,6 +23,9 @@ QUIC streams are ordered, reliable, flow-controlled, and optionally bidirectiona
 Both endpoints can create and close streams (including an error code) with no overhead.
 You can think of them as TCP connections, but shared over a single QUIC connection.
 
+See [stream closure](../web-transport-trait/README.md#stream-closure) for the
+results of `stopped()`, `received_reset()` and the stream traits' `closed()`.
+
 ## Datagrams
 
 QUIC datagrams are unordered, unreliable, and not flow-controlled.

@@ -113,6 +113,8 @@ impl RecvState {
         } else if let Some(stop) = self.stop {
             Poll::Ready(Err(StreamError::Stop(stop)))
         } else {
+            // Supersede any cancelled read without asking for more bytes.
+            self.max = 0;
             self.blocked = Some(waiter.waker().clone());
             Poll::Pending
         }
@@ -139,41 +141,32 @@ impl RecvState {
 
         let mut changed = false;
 
-        while self.max > 0 {
+        // Even without a read request, a zero-length receive distinguishes
+        // RESET_STREAM from an empty FIN without consuming application data.
+        while self.max > 0
+            || (self.waiting_for_close()
+                && qconn.stream_finished(self.id.into())
+                && qconn.stream_readable(self.id.into()))
+        {
             if self.buf.capacity() == 0 {
                 // TODO get the readable size in Quiche so we can use that instead of guessing.
                 self.buf_capacity = (self.buf_capacity * 2).min(32 * 1024);
                 self.buf.reserve(self.buf_capacity);
             }
 
-            // We don't actually use the buffer.len() because we immediately call split_to after reading.
-            assert!(
-                self.buf.is_empty(),
-                "buffer should always be empty (but have capacity)"
-            );
-
-            // Do some unsafe to avoid zeroing the buffer.
-            let buf: &mut [u8] = unsafe {
-                std::mem::transmute::<&mut [std::mem::MaybeUninit<u8>], &mut [u8]>(
-                    self.buf.spare_capacity_mut(),
-                )
-            };
-            let n = buf.len().min(self.max);
-
-            match qconn.stream_recv(self.id.into(), &mut buf[..n]) {
+            let n = self.buf.capacity().min(self.max);
+            match qconn.stream_recv_buf(self.id.into(), (&mut self.buf).limit(n)) {
                 Ok((n, done)) => {
-                    // Advance the buffer by the number of bytes read.
-                    unsafe { self.buf.set_len(self.buf.len() + n) };
-
                     tracing::trace!(
                         stream_id = ?self.id,
                         size = n,
                         "received STREAM",
                     );
 
-                    // Then split the buffer and push the front to the queue.
-                    self.queued.push_back(self.buf.split_to(n).freeze());
-                    self.max -= n;
+                    if n > 0 {
+                        self.queued.push_back(self.buf.split_to(n).freeze());
+                        self.max -= n;
+                    }
 
                     changed = true;
 
@@ -212,6 +205,10 @@ impl RecvState {
             // Don't wake up the application if nothing was received.
             Ok(None)
         }
+    }
+
+    pub fn waiting_for_close(&self) -> bool {
+        self.max == 0 && self.blocked.is_some()
     }
 
     pub fn is_closed(&self) -> bool {
@@ -289,15 +286,17 @@ impl RecvStream {
             return Poll::Ready(res);
         }
 
-        let mut driver = self.driver.lock();
+        self.request_recv(waiter)
+    }
 
-        // Check if the connection is closed.
-        if let Poll::Ready(res) = driver.error(waiter) {
-            return Poll::Ready(Err(res.into()));
-        }
-
-        // If we're blocked, tell the driver we want more data.
-        let waker = driver.recv(self.id);
+    fn request_recv<T>(&self, waiter: &Waiter) -> Poll<Result<T, StreamError>> {
+        let waker = {
+            let mut driver = self.driver.lock();
+            if let Poll::Ready(res) = driver.error(waiter) {
+                return Poll::Ready(Err(res.into()));
+            }
+            driver.recv(self.id)
+        };
         if let Some(waker) = waker {
             waker.wake();
         }
@@ -360,11 +359,8 @@ impl RecvStream {
             return Poll::Ready(res);
         }
 
-        if let Poll::Ready(res) = self.driver.lock().error(waiter) {
-            return Poll::Ready(Err(res.into()));
-        }
-
-        Poll::Pending
+        // A reset may already have arrived before this waiter registered.
+        self.request_recv(waiter)
     }
 
     /// Wait until the stream is closed by either side.

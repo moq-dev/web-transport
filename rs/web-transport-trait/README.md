@@ -31,6 +31,20 @@ Quinn or the browser backend at compile time.
 
 See the [package and backend selection guide](../../PACKAGE-SELECTION.md) for alternatives and integration boundaries.
 
+## Stream closure
+
+The stream traits report peer stops and resets as errors from `closed()` and
+`poll_closed()`. Use `Error::stream_error()` to recover a valid application code,
+including zero. An HTTP/3 code outside the WebTransport mapping or in a reserved
+GREASE slot is an error with no application code.
+
+Quinn, Noq and Iroh also expose `stopped()` and `received_reset()`. These return
+`Ok(Some(code))` for the peer's code and `Ok(None)` for a clean finish. A local
+`stop()` can also make `received_reset()` return `Ok(None)`. The corresponding
+`StoppedError` or `ResetError` distinguishes `SessionError` from `InvalidCode`,
+which carries the original QUIC value. Raw QUIC sessions pass through 32-bit
+codes and also recognize mapped codes from older peers.
+
 ## Receive defaults
 
 The default async and poll receive helpers initialize at most 8 KiB of destination

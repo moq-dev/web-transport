@@ -426,3 +426,35 @@ async fn stop_interrupts_a_read_in_flight() {
 
     session.close(0, String::new());
 }
+
+#[tokio::test]
+async fn invalid_stream_codes_fail_wait_closed() {
+    use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+
+    let (chain, key) = self_signed_cert();
+    let client = Client::new(client_config_for(sha256(&chain[0]))).unwrap();
+    let mut server = web_transport_quinn::ServerBuilder::new()
+        .with_addr("127.0.0.1:0".parse().unwrap())
+        .with_certificate(
+            chain.into_iter().map(CertificateDer::from).collect(),
+            PrivatePkcs8KeyDer::from(key).into(),
+        )
+        .unwrap();
+    let url = format!("https://{}/", server.local_addr().unwrap());
+    let (session, peer) = tokio::join!(client.connect(url), async {
+        server.accept().await.unwrap().ok().await.unwrap()
+    });
+    let session = session.unwrap();
+    let stream = session.open_bi().await.unwrap();
+    let (mut send, mut recv) = quinn::Connection::accept_bi(&peer).await.unwrap();
+    recv.stop(0x10cu32.into()).unwrap();
+    send.reset(0x21u32.into()).unwrap();
+    assert!(matches!(
+        stream.send.wait_closed().await,
+        Err(WebTransportError::Protocol(_))
+    ));
+    assert!(matches!(
+        stream.recv.wait_closed().await,
+        Err(WebTransportError::Protocol(_))
+    ));
+}

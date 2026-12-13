@@ -8,7 +8,7 @@ use bytes::Bytes;
 use iroh::endpoint;
 
 use crate::{
-    ClosedStream, ReadError, ReadExactError, ReadToEndError, SessionError,
+    ClosedStream, ReadError, ReadExactError, ReadToEndError, ResetError,
     error::{decode_stream_code, encode_stream_code},
 };
 
@@ -96,14 +96,18 @@ impl RecvStream {
             })
     }
 
-    /// Block until the stream has been reset and return the error code. See [`iroh::endpoint::RecvStream::received_reset`].
+    /// Return the peer's reset code, or `None` after a clean finish or local [`Self::stop`].
     ///
-    /// Unlike Quinn, this returns a SessionError, not a ResetError, because 0-RTT is not supported.
-    pub async fn received_reset(&mut self) -> Result<Option<u32>, SessionError> {
+    /// An undecodable code returns [`ResetError::InvalidCode`].
+    pub async fn received_reset(&mut self) -> Result<Option<u32>, ResetError> {
         match self.inner.received_reset().await {
             Ok(None) => Ok(None),
-            Ok(Some(code)) => Ok(decode_stream_code(code, self.raw)),
-            Err(endpoint::ResetError::ConnectionLost(e)) => Err(e.into()),
+            Ok(Some(code)) => decode_stream_code(code, self.raw)
+                .map(Some)
+                .ok_or(ResetError::InvalidCode(code)),
+            Err(endpoint::ResetError::ConnectionLost(e)) => {
+                Err(crate::SessionError::from(e).into())
+            }
             Err(endpoint::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
         }
     }
@@ -145,7 +149,9 @@ impl web_transport_trait::RecvStream for RecvStream {
     }
 
     async fn closed(&mut self) -> Result<(), Self::Error> {
-        self.received_reset().await?;
-        Ok(())
+        match self.received_reset().await? {
+            Some(code) => Err(ReadError::Reset(code)),
+            None => Ok(()),
+        }
     }
 }

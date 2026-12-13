@@ -9,7 +9,7 @@ use bytes::Bytes;
 
 use crate::{
     error::{decode_stream_code, encode_stream_code},
-    ClosedStream, ReadError, ReadExactError, ReadToEndError, SessionError,
+    ClosedStream, ReadError, ReadExactError, ReadToEndError, ResetError, SessionError,
 };
 
 /// A stream that can receive bytes, stopping with application code 0 on drop. See [`noq::RecvStream`].
@@ -110,16 +110,21 @@ impl RecvStream {
             })
     }
 
-    /// Block until the stream has been reset and return the error code. See [`noq::RecvStream::received_reset`].
+    /// Return the peer's reset code, or `None` after a clean finish or local [`Self::stop`].
     ///
-    /// Unlike Noq, this returns a SessionError, not a ResetError, because 0-RTT is not supported.
-    pub async fn received_reset(&mut self) -> Result<Option<u32>, SessionError> {
+    /// An undecodable code returns [`ResetError::InvalidCode`].
+    pub async fn received_reset(&mut self) -> Result<Option<u32>, ResetError> {
         match self.inner.received_reset().await {
             Ok(None) => Ok(None),
-            Ok(Some(code)) => Ok(decode_stream_code(code, self.raw)),
-            Err(noq::ResetError::ConnectionLost(conn_err)) => {
-                Err(self.error.get().cloned().unwrap_or_else(|| conn_err.into()))
-            }
+            Ok(Some(code)) => decode_stream_code(code, self.raw)
+                .map(Some)
+                .ok_or(ResetError::InvalidCode(code)),
+            Err(noq::ResetError::ConnectionLost(conn_err)) => Err(self
+                .error
+                .get()
+                .cloned()
+                .unwrap_or_else(|| conn_err.into())
+                .into()),
             Err(noq::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
         }
     }
@@ -172,7 +177,9 @@ impl web_transport_trait::RecvStream for RecvStream {
     }
 
     async fn closed(&mut self) -> Result<(), Self::Error> {
-        self.received_reset().await?;
-        Ok(())
+        match self.received_reset().await? {
+            Some(code) => Err(ReadError::Reset(code)),
+            None => Ok(()),
+        }
     }
 }

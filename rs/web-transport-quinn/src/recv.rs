@@ -11,7 +11,7 @@ use bytes::Bytes;
 
 use crate::{
     error::{decode_stream_code, encode_stream_code},
-    ReadError, ReadExactError, ReadToEndError, SessionError,
+    ReadError, ReadExactError, ReadToEndError, ResetError,
 };
 
 /// A stream that can receive bytes, stopping with application code 0 on drop. See [`quinn::RecvStream`].
@@ -115,14 +115,18 @@ impl RecvStream {
             })
     }
 
-    /// Block until the stream has been reset and return the error code. See [`quinn::RecvStream::received_reset`].
+    /// Return the peer's reset code, or `None` after a clean finish or local [`Self::stop`].
     ///
-    /// Unlike Quinn, this returns a SessionError, not a ResetError, because 0-RTT is not supported.
-    pub async fn received_reset(&mut self) -> Result<Option<u32>, SessionError> {
+    /// An undecodable code returns [`ResetError::InvalidCode`].
+    pub async fn received_reset(&mut self) -> Result<Option<u32>, ResetError> {
         match self.inner.received_reset().await {
             Ok(None) => Ok(None),
-            Ok(Some(code)) => Ok(decode_stream_code(code, self.raw)),
-            Err(quinn::ResetError::ConnectionLost(conn_err)) => Err(self.error.map(conn_err)),
+            Ok(Some(code)) => decode_stream_code(code, self.raw)
+                .map(Some)
+                .ok_or(ResetError::InvalidCode(code)),
+            Err(quinn::ResetError::ConnectionLost(conn_err)) => {
+                Err(self.error.map(conn_err).into())
+            }
             Err(quinn::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
         }
     }
@@ -169,8 +173,10 @@ impl web_transport_trait::RecvStream for RecvStream {
     }
 
     async fn closed(&mut self) -> Result<(), Self::Error> {
-        self.received_reset().await?;
-        Ok(())
+        match self.received_reset().await? {
+            Some(code) => Err(ReadError::Reset(code)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -202,8 +208,6 @@ impl web_transport_trait::poll::RecvStream for RecvStream {
         // Nothing to retain: Quinn parks this waker in the connection's
         // `blocked_readers` map keyed by stream ID, not inside the future, so the
         // registration outlives the future we build here and drop again.
-        let mut reset = std::pin::pin!(self.received_reset());
-        ready!(reset.as_mut().poll(cx))?;
-        Poll::Ready(Ok(()))
+        std::pin::pin!(web_transport_trait::RecvStream::closed(self)).poll(cx)
     }
 }

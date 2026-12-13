@@ -155,3 +155,59 @@ async fn writing_to_a_stopped_stream_returns_the_stop_code() -> Result<()> {
 
     Ok(())
 }
+
+#[path = "../../tests/stream_code_cases.rs"]
+mod stream_code_cases;
+
+#[tokio::test]
+async fn peer_stream_codes() -> Result<()> {
+    use std::future::poll_fn;
+    use web_transport_trait::poll::{RecvStream as _, SendStream as _};
+
+    let (mut server, addr) = start_server()?;
+    let (client, (peer, _session)) = tokio::try_join!(connect_client(addr), async {
+        let request = server.accept().await.context("server accept")?;
+        anyhow::Ok((request.conn().clone(), request.ok().await?))
+    })?;
+
+    for &(wire, expected) in stream_code_cases::HTTP3 {
+        let (mut send, mut recv) = client.open_bi().await?;
+        let (mut tx, mut rx) = peer.accept_bi().await?;
+        rx.stop(wire);
+        tx.reset(wire);
+
+        // Quiche retains the terminal state across all three interfaces.
+        for (stop, reset) in [
+            (send.closed().await, recv.closed().await),
+            (
+                web_transport_trait::SendStream::closed(&mut send).await,
+                web_transport_trait::RecvStream::closed(&mut recv).await,
+            ),
+            (
+                poll_fn(|cx| send.poll_closed(cx)).await,
+                poll_fn(|cx| recv.poll_closed(cx)).await,
+            ),
+        ] {
+            if let Some(app) = expected {
+                assert!(
+                    matches!(stop, Err(StreamError::Stop(c)) if c == app),
+                    "{stop:?}"
+                );
+                assert!(
+                    matches!(reset, Err(StreamError::Reset(c)) if c == app),
+                    "{reset:?}"
+                );
+            } else {
+                assert!(
+                    matches!(stop, Err(StreamError::InvalidStop(c)) if c == wire),
+                    "{stop:?}"
+                );
+                assert!(
+                    matches!(reset, Err(StreamError::InvalidReset(c)) if c == wire),
+                    "{reset:?}"
+                );
+            }
+        }
+    }
+    Ok(())
+}

@@ -9,7 +9,7 @@ use bytes::{Buf, Bytes};
 
 use crate::{
     error::{decode_stream_code, encode_stream_code},
-    ClosedStream, SessionError, WriteError,
+    ClosedStream, SessionError, StoppedError, WriteError,
 };
 
 /// A stream that can be used to send bytes. See [`noq::SendStream`].
@@ -57,17 +57,21 @@ impl SendStream {
         self.stream.reset(code).map_err(Into::into)
     }
 
-    /// Wait until the stream has been stopped and return the error code. See [`noq::SendStream::stopped`].
+    /// Return the peer's stop code, or `None` when the stream finishes without a stop.
     ///
-    /// Unlike Noq, this returns None if the code is not a valid WebTransport error code.
-    /// Also unlike Noq, this returns a SessionError, not a StoppedError, because 0-RTT is not supported.
-    pub async fn stopped(&self) -> Result<Option<u32>, SessionError> {
+    /// An undecodable code returns [`StoppedError::InvalidCode`].
+    pub async fn stopped(&self) -> Result<Option<u32>, StoppedError> {
         match self.stream.stopped().await {
-            Ok(Some(code)) => Ok(decode_stream_code(code, self.raw)),
+            Ok(Some(code)) => decode_stream_code(code, self.raw)
+                .map(Some)
+                .ok_or(StoppedError::InvalidCode(code)),
             Ok(None) => Ok(None),
-            Err(noq::StoppedError::ConnectionLost(conn_err)) => {
-                Err(self.error.get().cloned().unwrap_or_else(|| conn_err.into()))
-            }
+            Err(noq::StoppedError::ConnectionLost(conn_err)) => Err(self
+                .error
+                .get()
+                .cloned()
+                .unwrap_or_else(|| conn_err.into())
+                .into()),
             Err(noq::StoppedError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
         }
     }
@@ -195,15 +199,9 @@ impl web_transport_trait::SendStream for SendStream {
     }
 
     async fn closed(&mut self) -> Result<(), Self::Error> {
-        // Not `stopped()`, which reads a stop code outside the WebTransport range as
-        // None, the same as a clean finish.
-        match self.stream.stopped().await {
-            Ok(Some(code)) => Err(self.map_error(noq::WriteError::Stopped(code))),
-            Ok(None) => Ok(()),
-            Err(noq::StoppedError::ConnectionLost(e)) => {
-                Err(self.map_error(noq::WriteError::ConnectionLost(e)))
-            }
-            Err(noq::StoppedError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
+        match self.stopped().await? {
+            Some(code) => Err(WriteError::Stopped(code)),
+            None => Ok(()),
         }
     }
 }
