@@ -1,0 +1,29 @@
+# Checks every feature combination, which is too slow for `just check` to run on each push.
+name: Nightly
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  powerset:
+    runs-on: ubuntu-latest
+    if: ${{ github.repository_owner == 'moq-dev' }}
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31.11.5
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - run: nix develop --command just check-powerset
