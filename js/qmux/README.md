@@ -107,6 +107,10 @@ The outgoing code comes off the reason passed to `abort()` / `cancel()`, so any 
 (native or the exported `StreamError`) sends its `streamErrorCode` and anything else sends 0.
 `STOP_SENDING` works the same way, erroring the sender's writable with the code the peer chose.
 
+### Reliability and statistics
+
+`session.reliability` is `"pending"` until ready, then always `"reliable-only"`: TCP and WebSocket deliver even QMux DATAGRAM frames reliably. `session.getStats()` resolves with only the required `{ datagrams: {} }`, since QMux measures no transport counters, and rejects with `InvalidStateError` once the session failed.
+
 ### Polyfill
 
 Install as a global `WebTransport` polyfill:

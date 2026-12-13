@@ -73,12 +73,45 @@ export interface SessionOptions extends WebTransportOptions, TransportOptions {
 	protocols?: string[];
 }
 
+/** Whether a session can deliver data unreliably, declared locally because TypeScript 7.0's DOM lib omits it. */
+export type ReliabilityMode = "pending" | "reliable-only" | "supports-unreliable";
+
+/** W3C `WebTransportDatagramStats`, declared locally because TypeScript 7.0's DOM lib omits it. */
+export interface DatagramStats {
+	droppedIncoming?: number;
+	expiredIncoming?: number;
+	expiredOutgoing?: number;
+	lostOutgoing?: number;
+}
+
+/** W3C `WebTransportConnectionStats`, declared locally because TypeScript 7.0's DOM lib omits it. */
+export interface ConnectionStats {
+	bytesSent?: number;
+	packetsSent?: number;
+	bytesLost?: number;
+	packetsLost?: number;
+	bytesReceived?: number;
+	packetsReceived?: number;
+	/** Milliseconds. */
+	smoothedRtt?: number;
+	/** Milliseconds. */
+	rttVariation?: number;
+	/** Milliseconds. */
+	minRtt?: number;
+	datagrams: DatagramStats;
+	/** Bits per second. */
+	estimatedSendRate?: number | null;
+	atSendCapacity?: boolean;
+}
+
 export default class Session implements WebTransport {
 	readonly ready: Promise<void>;
 	readonly closed: Promise<WebTransportCloseInfo>;
 	readonly datagrams: WebTransportDatagramDuplexStream;
 
 	#session: NapiSession | undefined;
+	#reliability: ReliabilityMode = "pending";
+	#failed = false;
 	#pendingClose: { closeCode: number; reason: string } | undefined;
 	#incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream> | undefined;
 	#incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>> | undefined;
@@ -97,12 +130,19 @@ export default class Session implements WebTransport {
 		void this.closed.catch(() => {});
 
 		const watchSession = (session: NapiSession) => {
-			void session.closed().then(closed.resolve, (err: unknown) => closed.reject(sessionError(err)));
+			void session.closed().then(closed.resolve, (err: unknown) => {
+				this.#failed = true;
+				closed.reject(sessionError(err));
+			});
+		};
+		const open = (session: NapiSession) => {
+			this.#session = session;
+			this.#reliability = session.maxDatagramSize() > 0 ? "supports-unreliable" : "reliable-only";
 		};
 
 		// Check if we got an existing NapiSession (server-side path)
 		if (typeof urlOrSession === "object" && !(urlOrSession instanceof URL)) {
-			this.#session = urlOrSession;
+			open(urlOrSession);
 			this.datagrams = new Datagrams(urlOrSession);
 
 			ready.resolve();
@@ -142,7 +182,7 @@ export default class Session implements WebTransport {
 						return;
 					}
 
-					this.#session = session;
+					open(session);
 					connected.resolve(session);
 					ready.resolve();
 
@@ -150,6 +190,7 @@ export default class Session implements WebTransport {
 				})
 				.catch((err) => {
 					const error = sessionError(err);
+					this.#failed = true;
 					connected.reject(error);
 					ready.reject(error);
 					closed.reject(error);
@@ -244,5 +285,17 @@ export default class Session implements WebTransport {
 
 	get congestionControl(): WebTransportCongestionControl {
 		return "default";
+	}
+
+	/** `"pending"` until ready, then whether the peer accepts datagrams. */
+	get reliability(): ReliabilityMode {
+		return this.#reliability;
+	}
+
+	/** Waits while connecting, then reports the QUIC counters, which stay readable after a graceful close. */
+	async getStats(): Promise<ConnectionStats> {
+		await this.ready.catch(() => {});
+		if (this.#failed) throw new DOMException("session failed", "InvalidStateError");
+		return { ...this.#session?.stats(), datagrams: {} };
 	}
 }

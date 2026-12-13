@@ -117,6 +117,51 @@ test("a failed TLS connection rejects ready and closed with a session error", as
 	expect(await closed).toBe(ready);
 });
 
+test("getStats rejects and reliability stays pending after a failed connection", async () => {
+	const client = new Session(url);
+	expect(client.reliability).toBe("pending");
+	const stats = client.getStats().then(
+		() => {
+			throw new Error("expected a rejection");
+		},
+		(err: unknown) => err,
+	);
+	await rejection(client.ready);
+	const err = await stats;
+	expect(err).toBeInstanceOf(DOMException);
+	expect((err as DOMException).name).toBe("InvalidStateError");
+	expect(client.reliability).toBe("pending");
+});
+
+test("getStats reports QUIC counters while open and after a graceful close", async () => {
+	const client = new Session(url, { serverCertificateDisableVerify: true });
+	expect(client.reliability).toBe("pending");
+	const early = client.getStats();
+	await client.ready;
+	const peer = accepted.shift() ?? (await new Promise<Session>((resolve) => waiters.push(resolve)));
+	expect(client.reliability).toBe("supports-unreliable");
+	expect(peer.reliability).toBe("supports-unreliable");
+
+	for (const stats of [await early, await client.getStats(), await peer.getStats()]) {
+		expect(stats.datagrams).toEqual({});
+		expect(stats.packetsSent).toBeGreaterThan(0);
+		expect(stats.packetsLost).toBe(0);
+		expect(stats.smoothedRtt).toBeGreaterThan(0);
+		expect(stats.minRtt).toBeGreaterThan(0);
+		expect(stats.minRtt).toBeLessThanOrEqual(stats.smoothedRtt ?? 0);
+		// UDP datagrams and their byte totals don't match the spec's QUIC packet and payload counters.
+		expect(stats.packetsReceived).toBeUndefined();
+		expect(stats.bytesSent).toBeUndefined();
+	}
+
+	const before = (await client.getStats()).packetsSent ?? 0;
+	client.close();
+	await client.closed;
+	const after = await client.getStats();
+	expect(after.packetsSent).toBeGreaterThanOrEqual(before);
+	expect(after.smoothedRtt).toBeGreaterThan(0);
+});
+
 test("local and peer closes preserve nonzero application codes and reasons", async () => {
 	const { client, peer } = await connect();
 	const info = { closeCode: 42, reason: "done" };
