@@ -2,10 +2,14 @@ Cross-platform WebTransport + HTTP/3 + QUIC + QMux library (`rs/` Rust crates, `
 
 # Commands
 
+CI runs no checks on pull requests, so run these before pushing, inside the Nix dev shell so tooling matches the pinned versions:
+
 ```bash
 just check  # lint, formatting, compile checks
 just test   # Rust and WASM tests
 just fix    # auto-fix formatting/lints
+just ci     # check and test with fewer compiles (what the pre-push hook runs)
+just check-powerset  # every feature combination; not in check or ci, so run it before pushing a Cargo feature change
 ```
 
 JavaScript/TypeScript uses Bun (never npm, pnpm, or Yarn).
@@ -13,7 +17,8 @@ JavaScript/TypeScript uses Bun (never npm, pnpm, or Yarn).
 # Rules
 
 - Shared protocol or public API changes must update all affected backends, wrappers, bindings (`py/`, `kt/`, `swift/`), examples, and READMEs in the same PR.
-- WASM builds require `--cfg=web_sys_unstable_apis` (configured in repo/CI); preserve native and `wasm32` conditional compilation in the platform router.
+- WASM builds require `--cfg=web_sys_unstable_apis` (configured in `.cargo/config.toml`); preserve native and `wasm32` conditional compilation in the platform router.
+- Read nested `AGENTS.md` before editing [`rs/`](rs/AGENTS.md), [`js/`](js/AGENTS.md), or [`rs/web-transport-ffi/`](rs/web-transport-ffi/AGENTS.md).
 
 # Upstreams & Downstreams
 
