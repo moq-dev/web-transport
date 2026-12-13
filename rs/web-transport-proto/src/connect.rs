@@ -124,8 +124,8 @@ pub struct ConnectRequest {
     ///
     /// Set `protocols` instead of inserting the reserved `wt-available-protocols`
     /// field; encoding a generic entry for that name returns [`ConnectError::ReservedHeader`].
-    /// Values must be visible ASCII: decoding and encoding reject anything else, including
-    /// non-ASCII UTF-8, with [`ConnectError::InvalidHttpHeaderValue`].
+    /// Non-ASCII values, including valid UTF-8, are rejected with
+    /// [`ConnectError::InvalidHttpHeaderValue`] when decoding and encoding.
     pub headers: http::HeaderMap,
 }
 
@@ -391,8 +391,9 @@ pub struct ConnectResponse {
     ///
     /// `wt-protocol` and `sec-webtransport-http3-draft` are managed by the encoder
     /// and must not be inserted here; pseudo-headers cannot be represented by a
-    /// [`http::HeaderName`]. Values must be visible ASCII: decoding and encoding reject
-    /// anything else, including non-ASCII UTF-8, with [`ConnectError::InvalidHttpHeaderValue`].
+    /// [`http::HeaderName`]. Non-ASCII values, including valid UTF-8, and leading or
+    /// trailing whitespace are rejected with [`ConnectError::InvalidHttpHeaderValue`] when
+    /// decoding and encoding.
     pub headers: http::HeaderMap,
 }
 
