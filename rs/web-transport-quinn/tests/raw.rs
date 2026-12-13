@@ -92,7 +92,7 @@ fn endpoints() -> Result<(
     Arc<TicketStore>,
 )> {
     let (cert, key) = self_signed()?;
-    let provider = web_transport_quinn::crypto::default_provider()?;
+    let provider = web_transport_quinn::crypto::default_provider();
 
     let mut server_crypto = rustls::ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])?

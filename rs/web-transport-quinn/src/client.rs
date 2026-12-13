@@ -54,7 +54,7 @@ pub(crate) fn transport_config(
 /// This is optional; advanced users may use [Client::new] directly.
 /// Build a client before cloning it to share its endpoints and configuration.
 pub struct ClientBuilder {
-    provider: Result<crypto::Provider, crypto::UnsupportedCpu>,
+    provider: crypto::Provider,
     transport: quinn::TransportConfig,
     congestion_controller: Option<ControllerFactory>,
 }
@@ -106,7 +106,7 @@ impl ClientBuilder {
         #[cfg(target_os = "android")]
         crate::android::init_platform_verifier()?;
 
-        let verifier = rustls_platform_verifier::Verifier::new(self.provider.clone()?)?;
+        let verifier = rustls_platform_verifier::Verifier::new(self.provider.clone())?;
 
         let crypto = self
             .builder()?
@@ -122,7 +122,7 @@ impl ClientBuilder {
         self,
         certs: Vec<CertificateDer>,
     ) -> Result<Client, ClientError> {
-        let provider = self.provider.clone()?;
+        let provider = self.provider.clone();
         let hashes = certs
             .iter()
             .map(move |cert| crypto::sha256(&provider, cert).map(|hash| hash.as_ref().to_vec()));
@@ -137,7 +137,7 @@ impl ClientBuilder {
     ) -> Result<Client, ClientError> {
         // Use a custom fingerprint verifier.
         let fingerprints = Arc::new(ServerFingerprints {
-            provider: self.provider.clone()?,
+            provider: self.provider.clone(),
             fingerprints: hashes,
         });
 
@@ -165,7 +165,7 @@ impl ClientBuilder {
     ) -> Result<rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier>, ClientError>
     {
         Ok(
-            rustls::ClientConfig::builder_with_provider(self.provider.clone()?)
+            rustls::ClientConfig::builder_with_provider(self.provider.clone())
                 .with_protocol_versions(&[&rustls::version::TLS13])?,
         )
     }
@@ -208,7 +208,7 @@ impl DangerousClientBuilder {
     /// This method is safe in the Rust sense (no memory unsafety), but dangerous in the
     /// security sense, hence the explicit `dangerous()` builder requirement.
     pub fn with_no_certificate_verification(self) -> Result<Client, ClientError> {
-        let noop = NoCertificateVerification(self.inner.provider.clone()?);
+        let noop = NoCertificateVerification(self.inner.provider.clone());
 
         let crypto = self
             .inner
@@ -462,9 +462,8 @@ fn bind_socket(bind: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
     Ok(socket.into())
 }
 
-/// Panics if [`ClientBuilder::with_system_roots`] fails, such as on a CPU rind
-/// does not support, a host with no CA certificates, or Android when the
-/// platform verifier cannot be initialized.
+/// Panics if [`ClientBuilder::with_system_roots`] fails, such as on a host with
+/// no CA certificates, or Android when the platform verifier cannot be initialized.
 impl Default for Client {
     fn default() -> Self {
         ClientBuilder::new().with_system_roots().unwrap()

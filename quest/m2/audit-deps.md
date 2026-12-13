@@ -2,7 +2,7 @@
 
 ## Goal
 
-Run the `deps` audit: `quest audit deps` prints what it checks, what each finding becomes, and how to plan its next run.
+Audit dependencies across Cargo, Bun, GitHub Actions, uv, Gradle, Nix flake pins, and CI toolchains for outdated or vulnerable versions, planning follow-up upgrades and recording the updated baseline for the next run.
 
 ## Plan
 
@@ -13,9 +13,9 @@ Run the `deps` audit: `quest audit deps` prints what it checks, what each findin
 - `cargo audit` reports unmaintained transitive crates; the previous run traced `basic-toml` to `uniffi` and `chrono`, `humantime`, and `yaml-rust` to `tokio-quiche` 0.20. Recheck them against the `tokio-quiche` the workspace then uses.
 - `rind` and `rind-rustls` are maintained in [kixel-ai/rind](https://github.com/kixel-ai/rind) (moq-dev/rind redirects there); plan their fork work there, not here.
 
-## Audit
+## Role
 
-- deps
+- advice
 
 ## Scheduled
 
