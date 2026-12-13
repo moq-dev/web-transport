@@ -13,3 +13,8 @@ rustflags = ["--cfg=web_sys_unstable_apis"]
 
 [target.wasm32-unknown-unknown]
 runner = "wasm-bindgen-test-runner"
+
+# boring-sys emits link search paths its build never creates, which macOS ld reports
+# as warnings; `just ci` denies warnings, so silence linker output on macOS only.
+[target.'cfg(target_os = "macos")']
+rustflags = ["-A", "linker_messages"]
