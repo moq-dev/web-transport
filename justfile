@@ -23,6 +23,10 @@ lint:
 check-static:
 	quest check
 
+	# Local Markdown links and anchors must resolve; quest check covers quest/.
+	# Absolute links into this repository's main branch, which published READMEs need, are checked against the checkout.
+	git ls-files -z '*.md' ':!:quest/' | xargs -0 lychee --offline --include-fragments --no-progress --remap '^https://github\.com/moq-dev/web-transport/(blob|tree)/main/ file://{{ justfile_directory() }}/'
+
 	# Make sure the formatting is correct.
 	cargo fmt --all --check
 
@@ -128,14 +132,6 @@ harness-build:
 # Execute every harness result row in Chromium; environment failures are errors.
 test-browser: harness-build
 	bun run test:browser
-
-# Build the FFI staticlib/cdylib for the host and generate language bindings.
-build-ffi:
-	./rs/web-transport-ffi/build.sh --bindings-only --output rs/web-transport-ffi/dist
-
-# Build the FFI crate for a single target (use `just build-ffi-target aarch64-apple-darwin`).
-build-ffi-target target:
-	./rs/web-transport-ffi/build.sh --target {{target}} --output rs/web-transport-ffi/dist
 
 # Build and exercise generated Swift bindings against the native macOS host library.
 test-swift:

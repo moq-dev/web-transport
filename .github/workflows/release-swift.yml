@@ -182,8 +182,8 @@ jobs:
     name: Publish to Swift Package mirror
     needs: [package, parse-version]
     runs-on: ubuntu-latest
-    # Re-enable by adding a publish.sh and setting PUBLISH_SPM=true; see
-    # swift/README.md.
+    # Re-enable by adding a publish.sh and setting the PUBLISH_SPM repository
+    # variable to true.
     if: vars.PUBLISH_SPM == 'true'
 
     steps:
