@@ -175,6 +175,8 @@ export default class Session implements WebTransport {
 				.then((session) => {
 					// Check if close() was called before connect completed.
 					if (this.#pendingClose) {
+						// The spec fails a session closed while connecting.
+						this.#failed = true;
 						session.close(this.#pendingClose.closeCode, this.#pendingClose.reason);
 						connected.reject(new Error("session closed before connect"));
 						closed.resolve(this.#pendingClose);

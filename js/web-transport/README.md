@@ -162,7 +162,7 @@ const { value: datagram } = await reader.read();
 
 ### Statistics
 
-`session.reliability` is `"pending"` until ready, then `"supports-unreliable"` when the peer accepts datagrams, else `"reliable-only"`. `session.getStats()` reports the QUIC counters whose meaning matches the spec (`packetsSent`, `packetsLost`, `smoothedRtt`, `minRtt`, `estimatedSendRate`), stays readable after a graceful close, and rejects with `InvalidStateError` once the session failed. QUIC's received-packet and payload byte counts are omitted, since the backend only counts UDP datagrams and bytes.
+`session.reliability` is `"pending"` until ready, then `"supports-unreliable"` when the peer accepts datagrams, else `"reliable-only"`. `session.getStats()` reports the QUIC counters whose meaning matches the spec (`packetsSent`, `packetsLost`, `smoothedRtt`, `minRtt`, `estimatedSendRate`), stays readable after a graceful close, and rejects with `InvalidStateError` once the session failed (including a close while connecting). QUIC's received-packet and payload byte counts are omitted, since the backend only counts UDP datagrams and bytes.
 
 ```ts
 const { smoothedRtt, packetsLost } = await session.getStats();

@@ -819,9 +819,14 @@ describe("Session integration (scripted peer)", () => {
 		await failed.session.ready;
 		failed.peer.close({ closeCode: 1000, reason: "" });
 		await expectSessionFailure(failed.session);
-		const err = await settleTo(failed.session.getStats());
-		expect(err).toBeInstanceOf(DOMException);
-		expect((err as DOMException).name).toBe("InvalidStateError");
+		for (const cancel of [false, true]) {
+			// A session closed while connecting has failed too.
+			const session = cancel ? connect().session : failed.session;
+			if (cancel) session.close();
+			const err = await settleTo(session.getStats());
+			expect(err).toBeInstanceOf(DOMException);
+			expect((err as DOMException).name).toBe("InvalidStateError");
+		}
 	});
 
 	// The WebTransport contract: `closed` fulfills only on a graceful end, and rejects

@@ -109,7 +109,7 @@ The outgoing code comes off the reason passed to `abort()` / `cancel()`, so any 
 
 ### Reliability and statistics
 
-`session.reliability` is `"pending"` until ready, then always `"reliable-only"`: TCP and WebSocket deliver even QMux DATAGRAM frames reliably. `session.getStats()` resolves with only the required `{ datagrams: {} }`, since QMux measures no transport counters, and rejects with `InvalidStateError` once the session failed.
+`session.reliability` is `"pending"` until ready, then always `"reliable-only"`: TCP and WebSocket deliver even QMux DATAGRAM frames reliably. `session.getStats()` resolves with only the required `{ datagrams: {} }`, since QMux measures no transport counters, and rejects with `InvalidStateError` once the session failed (including a close while connecting).
 
 ### Polyfill
 

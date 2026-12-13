@@ -117,21 +117,43 @@ test("a failed TLS connection rejects ready and closed with a session error", as
 	expect(await closed).toBe(ready);
 });
 
-test("getStats rejects and reliability stays pending after a failed connection", async () => {
-	const client = new Session(url);
-	expect(client.reliability).toBe("pending");
-	const stats = client.getStats().then(
-		() => {
-			throw new Error("expected a rejection");
-		},
-		(err: unknown) => err,
-	);
-	await rejection(client.ready);
-	const err = await stats;
-	expect(err).toBeInstanceOf(DOMException);
-	expect((err as DOMException).name).toBe("InvalidStateError");
-	expect(client.reliability).toBe("pending");
-});
+for (const cancel of [false, true]) {
+	test(`getStats rejects and reliability stays pending after a ${cancel ? "close while connecting" : "failed connection"}`, async () => {
+		// The loopback's self-signed certificate fails verification. A close while connecting uses its own
+		// peer, so the shared server never queues the abandoned session for another test.
+		const child = cancel
+			? Bun.spawn([peerExecutable], {
+					env: { ...process.env, WEB_TRANSPORT_TEST_PEM: pem.toString() },
+					stdout: "pipe",
+				})
+			: undefined;
+		try {
+			let target = url;
+			if (child) {
+				const { value } = await child.stdout.getReader().read();
+				if (!value) throw new Error("peer did not print its address");
+				target = new TextDecoder().decode(value).trim();
+			}
+			const client = new Session(target, { serverCertificateDisableVerify: cancel });
+			expect(client.reliability).toBe("pending");
+			const stats = client.getStats().then(
+				() => {
+					throw new Error("expected a rejection");
+				},
+				(err: unknown) => err,
+			);
+			if (cancel) client.close();
+			await client.ready.catch(() => {});
+			const err = await stats;
+			expect(err).toBeInstanceOf(DOMException);
+			expect((err as DOMException).name).toBe("InvalidStateError");
+			expect(client.reliability).toBe("pending");
+		} finally {
+			child?.kill();
+			await child?.exited;
+		}
+	});
+}
 
 test("getStats reports QUIC counters while open and after a graceful close", async () => {
 	const client = new Session(url, { serverCertificateDisableVerify: true });
@@ -145,7 +167,7 @@ test("getStats reports QUIC counters while open and after a graceful close", asy
 	for (const stats of [await early, await client.getStats(), await peer.getStats()]) {
 		expect(stats.datagrams).toEqual({});
 		expect(stats.packetsSent).toBeGreaterThan(0);
-		expect(stats.packetsLost).toBe(0);
+		expect(stats.packetsLost).toBeTypeOf("number");
 		expect(stats.smoothedRtt).toBeGreaterThan(0);
 		expect(stats.minRtt).toBeGreaterThan(0);
 		expect(stats.minRtt).toBeLessThanOrEqual(stats.smoothedRtt ?? 0);

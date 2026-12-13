@@ -1903,6 +1903,8 @@ export default class Session implements WebTransport {
 	#close(code: number, reason: string) {
 		if (this.#closed) return;
 		this.#closed = this.#closeReason ?? new Error(`Connection closed: ${code} ${reason}`);
+		// The spec fails a session closed while connecting.
+		this.#failed = !this.#opened;
 
 		// Rejecting `ready` is a no-op once it has resolved (i.e. after a
 		// successful open).
