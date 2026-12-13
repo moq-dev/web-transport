@@ -18,8 +18,3 @@ Implementation guidance:
   - Fuse `RUSTC_WORKSPACE_WRAPPER=clippy-driver` + `CARGO_BUILD_WARNINGS=deny` into `just test` (or `just ci`) so the native and `wasm32-unknown-unknown` workspace builds lint and compile tests in one pass instead of twice, preserving `--cfg=web_sys_unstable_apis` and `-D warnings` while keeping standalone `just check` working for lint-only runs.
   - Check whether `cargo doc --workspace --no-deps --all-features` and the three `cargo test --doc` passes can share metadata cleanly or skip unchanged crates (for example via `quest.toml`).
 - Measure warm `just ci` wall time and CPU-seconds before and after on the same host, and verify `just check-powerset` still passes standalone.
-
-## Related
-
-- [Audit scheduled CI and cold builds](/quest/m0/audit-ci.md) - reviews scheduled workflow coverage and cache behavior
-- [Audit build and CI cost](/quest/m2/audit-cost.md) - tracks overall CI cost across workflows
