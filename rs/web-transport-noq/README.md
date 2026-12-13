@@ -66,7 +66,7 @@ The `web-transport-noq` API is almost identical to the Noq API, except that [Con
 
 When possible, `Deref` is used to expose the underlying Noq API.
 However some of the API is wrapped or unavailable due to WebTransport limitations.
-- Stream IDs are not available.
+- Streams expose the underlying QUIC stream ID through `quic_id()`; its index need not be consecutive, since HTTP/3 and other sessions share the connection.
 - Error codes are not full VarInts (62-bits) and significantly smaller.
 
 A clean FIN on the HTTP/3 CONNECT stream without a close capsule reports
