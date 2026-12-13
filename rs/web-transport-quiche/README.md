@@ -16,6 +16,13 @@ The [`h3` module](src/h3) handles the HTTP/3 setup for WebTransport.
 Certificates are configured through a BoringSSL hook because `tokio-quiche`'s
 file-based configuration only accepts a single TLS certificate.
 
+## Accepting connections
+
+Both `ez::Server::accept` and `Server::accept` return `io::Result<Option<_>>`.
+Use `while let Some(request) = server.accept().await?` as in the [echo server](examples/echo-server.rs).
+A listener error stops all listeners and is reported once. Clean shutdown returns
+`Ok(None)`. The WebTransport server skips failed client handshakes and keeps listening.
+
 ## WebTransport
 [WebTransport](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport_API) is a new web API that allows for low-level, bidirectional communication between a client and a server.
 It's [available in the browser](https://caniuse.com/webtransport) as an alternative to HTTP and WebSockets.
