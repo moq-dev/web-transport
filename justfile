@@ -77,8 +77,8 @@ test:
 	bun run --cwd js/web-transport build
 	bun run --cwd js/web-transport test
 
-# Run what the pull request CI ran: the checks and tests, then fail if the regenerated Node loader differs from HEAD.
-# Leaves out the Kotlin, Python, Swift, Node-runtime, and browser jobs: they need a JVM, a wheel build, macOS, or Chromium.
+# Run the checks and tests before pushing, then fail if the regenerated Node loader differs from HEAD.
+# Leaves out the Kotlin, Python, Swift, Node-runtime, and browser tests: they need a JVM, a wheel build, macOS, or Chromium.
 ci: check test
 	git diff --exit-code HEAD -- js/web-transport/napi.cjs js/web-transport/napi.d.cts
 
