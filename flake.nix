@@ -101,6 +101,25 @@
                 ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.stdenv.cc.cc.lib ]
               )
             }:$LD_LIBRARY_PATH
+
+            # Puts mbx's Cargo shim ahead of the shell's toolchain on any host
+            # that set one up, so Cargo builds through mbx's shared compile
+            # cache and managed target instead of writing unmanaged target/ dirs.
+            # `setup --status` names the shim on its first line even when it is
+            # missing, and its exit code also fails over unrelated setup, so
+            # only the shim existing decides.
+            if command -v mbx >/dev/null; then
+              mbx_status=$(mbx setup --status 2>/dev/null || true)
+              mbx_shim=$(printf '%s\n' "$mbx_status" | sed -n '1s/.*: //p')
+              if [ -x "$mbx_shim" ]; then
+                mbx_shim_dir=''${mbx_shim%/*}
+                PATH=":$PATH:"
+                PATH=''${PATH//":$mbx_shim_dir:"/:}
+                PATH="$mbx_shim_dir:''${PATH#:}"
+                export PATH="''${PATH%:}"
+              fi
+              unset mbx_status mbx_shim mbx_shim_dir
+            fi
           '';
         };
       }
