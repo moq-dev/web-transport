@@ -9,16 +9,6 @@ export RUST_LOG := "debug"
 default:
   just --list
 
-# Install any required dependencies.
-setup:
-	# Install cargo-binstall for faster tool installation.
-	cargo install cargo-binstall
-	just setup-tools
-
-# A separate entrypoint for CI.
-setup-tools:
-	cargo binstall -y cargo-edit cargo-hack cargo-shear cargo-sort cargo-upgrades wasm-bindgen-cli
-
 # Run the CI checks
 check: lint check-static
 
@@ -59,7 +49,11 @@ check-static:
 # Check every feature combination; slow, so the nightly workflow runs it instead of `just check`.
 check-powerset:
 	# requires: cargo install cargo-hack
-	cargo hack check --feature-powerset --workspace --keep-going --exclude web-transport-node
+	cargo hack check --feature-powerset --workspace --keep-going --exclude web-transport-node --exclude web-transport-iroh
+	# Iroh's features only forward to iroh and gate no code here, so its powerset
+	# (36 runs) would test iroh's feature combinations rather than ours. Move it
+	# back into the powerset if it gains `cfg(feature)` code.
+	cargo hack check --each-feature -p web-transport-iroh --keep-going
 	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport --keep-going
 	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport-wasm --keep-going
 
@@ -203,10 +197,3 @@ clean:
 		echo "==> cleaning ${wt}"
 		(cd "$wt" && just clean) || echo "    (skipped: just clean failed in ${wt})"
 	done
-
-# Upgrade any tooling
-upgrade:
-	rustup upgrade
-
-	# Requires: cargo install cargo-upgrades cargo-edit
-	cargo upgrade
