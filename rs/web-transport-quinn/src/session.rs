@@ -1400,7 +1400,7 @@ mod tests {
             &signing_key,
         )));
 
-        let provider = crate::crypto::default_provider().unwrap();
+        let provider = crate::crypto::default_provider();
         let server_tls = rustls::ServerConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()
