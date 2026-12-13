@@ -2,12 +2,13 @@
   description = "Web Transport development environment";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # quest's nixpkgs, so every repository's dev shell gets the same C compiler and mbx
+    # shares build scripts, proc-macros, and the crates built on them across repositories.
+    nixpkgs.follows = "quest/nixpkgs";
     flake-utils.url = "github:numtide/flake-utils";
     # Quest serves its guide and skills; the repository keeps only skill stubs.
     quest = {
-      url = "github:moq-dev/quest";
-      inputs.nixpkgs.follows = "nixpkgs";
+      url = "github:kixel-ai/quest";
       inputs.flake-utils.follows = "flake-utils";
     };
     rust-overlay = {
@@ -48,6 +49,9 @@
         quest-cli = quest.packages.${system}.default;
 
         tools = [
+          # On macOS the shell's apple-sdk puts xcbuild's xcrun ahead of Apple's, so
+          # /usr/bin/git, an xcrun shim, fails with "tool 'git' not found".
+          pkgs.git
           quest-cli
           rust-toolchain
           pkgs.cargo-shear

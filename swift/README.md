@@ -56,8 +56,7 @@ cancellation after stopping the test process group. Test output remains in
 fails after 120 seconds if a native call hangs, allowing five seconds for graceful
 termination before forcing exit. Interrupted runs may have partial logs and no XML;
 unbuffered phase messages identify the last lifecycle operation. The command leaves `Package.swift` and
-developer-generated bindings untouched. The independent `Swift runtime` PR job
-runs this command on macOS for every PR, including shared Rust and build changes.
+developer-generated bindings untouched.
 It does not publish or test the release XCFramework platform matrix or iOS simulators.
 
 To compute the XCFramework checksum yourself for a local `Package.swift` edit:
@@ -96,6 +95,5 @@ malformed or reserved generic fields fail before consuming the request.
 
 The native Quinn backend uses rind through rind-rustls, with an installed process-wide
 rustls provider taking precedence. Endpoint keys and Retry integrity always use rind.
-Native builds support x86_64, aarch64 and 32-bit ARM; constructing a client or server
-returns an error if the CPU lacks a required feature. This also applies with another
-TLS provider installed. The native dependency graph no longer builds ring or aws-lc-rs.
+Native builds support x86_64, aarch64 and 32-bit ARM, with no runtime CPU check.
+The native dependency graph no longer builds ring or aws-lc-rs.

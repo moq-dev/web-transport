@@ -150,12 +150,19 @@ This builds a UniFFI wheel with the release profile used for publishing and inst
 it with locked dependencies into a temporary virtual environment. It verifies that
 imports come from that installation. It downloads Playwright's Chromium;
 Linux browser system dependencies must already be installed. On Ubuntu, pass
-`--with-browser-deps` to install them (requires sudo). PR CI runs this command
-on every change, including shared Rust and build configuration changes.
+`--with-browser-deps` to install them (requires sudo).
 Test execution is bounded to 15 minutes; pytest prints Python stacks when a
 test runs for 60 seconds. The temporary environment and wheel are removed
 on exit, and browser fixtures close their processes. Cargo and browser download
 caches remain available for subsequent runs.
+
+Arguments are passed to pytest, and test paths are relative to `py/web-transport`.
+To repeat one test until it fails (a warm rebuild takes seconds):
+
+```bash
+until ! nix develop --command ./py/web-transport/test-wheel.sh \
+    tests/browser_interop/test_error_propagation.py::test_server_close_all_connections; do :; done
+```
 
 For editable development:
 
@@ -193,6 +200,5 @@ rejection error now carries protocol and header fields.
 
 The native Quinn backend uses rind through rind-rustls, with an installed process-wide
 rustls provider taking precedence. Endpoint keys and Retry integrity always use rind.
-Native builds support x86_64, aarch64 and 32-bit ARM; constructing a client or server
-returns an error if the CPU lacks a required feature. This also applies with another
-TLS provider installed. The native dependency graph no longer builds ring or aws-lc-rs.
+Native builds support x86_64, aarch64 and 32-bit ARM, with no runtime CPU check.
+The native dependency graph no longer builds ring or aws-lc-rs.
