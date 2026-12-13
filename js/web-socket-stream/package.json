@@ -18,7 +18,8 @@
 	],
 	"scripts": {
 		"build": "rimraf dist && tsc && bun ../common/package.ts",
-		"check": "tsc --noEmit",
+		"check": "tsc --project tsconfig.tests.json --noEmit",
+		"test": "bun test src",
 		"release": "bun ../common/release.ts"
 	},
 	"devDependencies": {
