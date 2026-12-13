@@ -89,9 +89,10 @@ impl crypto::Session for TlsSession {
     }
 
     fn read_handshake(&mut self, buf: &[u8]) -> Result<bool, TransportError> {
-        // Quinn's `read_handshake` passes no packet space, so `read_hs_in_space` can't be
-        // called here; quinn-proto's own rustls session still uses `read_hs`.
-        #[allow(deprecated)]
+        #[expect(
+            deprecated,
+            reason = "Quinn's `read_handshake` passes no packet space, so `read_hs_in_space` can't be called; quinn-proto's own rustls session still uses `read_hs`"
+        )]
         let result = self.inner.read_hs(buf);
         result.map_err(|e| {
             if let Some(alert) = self.inner.alert() {

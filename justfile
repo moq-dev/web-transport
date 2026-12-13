@@ -126,14 +126,6 @@ harness-build:
 test-browser: harness-build
 	bun run test:browser
 
-# Build the FFI staticlib/cdylib for the host and generate language bindings.
-build-ffi:
-	./rs/web-transport-ffi/build.sh --bindings-only --output rs/web-transport-ffi/dist
-
-# Build the FFI crate for a single target (use `just build-ffi-target aarch64-apple-darwin`).
-build-ffi-target target:
-	./rs/web-transport-ffi/build.sh --target {{target}} --output rs/web-transport-ffi/dist
-
 # Build and exercise generated Swift bindings against the native macOS host library.
 test-swift:
 	./swift/scripts/check.sh
