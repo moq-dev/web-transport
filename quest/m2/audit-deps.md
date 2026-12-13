@@ -2,7 +2,7 @@
 
 ## Goal
 
-Run the `deps` audit: `quest audit deps` prints what it checks, what each finding becomes, and how to plan its next run.
+Audit dependencies across Cargo, Bun, GitHub Actions, uv, Gradle, Nix flake pins, and CI toolchains for outdated or vulnerable versions, planning follow-up upgrades and recording the updated baseline for the next run.
 
 ## Plan
 
@@ -14,9 +14,9 @@ Run the `deps` audit: `quest audit deps` prints what it checks, what each findin
 - The code audit ([#579](https://github.com/moq-dev/web-transport/pull/579)) left these unused declarations to this audit: `rs/web-transport-ffi`'s `[build-dependencies] uniffi` (the crate has no `build.rs`; `cargo shear` misses it because `uniffi` is also a normal dependency), the `web-sys` features `WebTransportErrorOptions` and `DomException` in `rs/web-transport-wasm` (unused since #369; `WebTransportError` already enables `DomException`), and the flake's `pkgs.glib` and `pkgs.gtk3` (added in #113; no crate or CI step appears to link them).
 - `rind` and `rind-rustls` are maintained in [kixel-ai/rind](https://github.com/kixel-ai/rind) (moq-dev/rind redirects there); plan their fork work there, not here.
 
-## Audit
+## Role
 
-- deps
+- advice
 
 ## Scheduled
 
