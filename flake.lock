@@ -57,33 +57,16 @@
         ],
         "nixpkgs": "nixpkgs",
         "nixpkgs-bun": "nixpkgs-bun",
-        "quest-pinned": "quest-pinned",
         "rust-overlay": "rust-overlay",
         "token-max": "token-max",
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1797107900,
-        "narHash": "sha256-G8RSxA7S4Xzl+7v3HGW1DCiFpjhSFwrhu+3sebEPj00=",
+        "lastModified": 1797206051,
+        "narHash": "sha256-K1n1+YC1DhW6tPaAaxq/kyX3la1Wl1bJOvgvA6xKfIQ=",
         "owner": "kixel-ai",
         "repo": "quest",
-        "rev": "5cdea3ba73435dfb88a6cbab10e19c82443719ca",
-        "type": "github"
-      },
-      "original": {
-        "owner": "kixel-ai",
-        "repo": "quest",
-        "type": "github"
-      }
-    },
-    "quest-pinned": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1797042345,
-        "narHash": "sha256-CzSxQBKTh4W9aw/it/yifkwrPFF5IbjJKFhiSh+Uk3g=",
-        "owner": "kixel-ai",
-        "repo": "quest",
-        "rev": "c7972eaaba4e6d1290e7cb77be303db2a2f14b9b",
+        "rev": "c7171f6899049d3f8931fabd17407ea08cb09f34",
         "type": "github"
       },
       "original": {
@@ -174,11 +157,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797022571,
-        "narHash": "sha256-TpBMXJI/fR4tMIWwhv6Vij0pWf/MJTHRRlgqWENIFzk=",
+        "lastModified": 1797136178,
+        "narHash": "sha256-JBJ9qjRpeQelMp2lTleOJenwdBHqq6ypaVTP4GZYu0s=",
         "owner": "kixel-ai",
         "repo": "token-max",
-        "rev": "3d82e1095a47bbb0c3858ab81d269fc4fa9c9f64",
+        "rev": "c7bb5b3cb8116a11f3c8c4e53fe225cc65bcf067",
         "type": "github"
       },
       "original": {
