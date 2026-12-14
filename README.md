@@ -56,7 +56,7 @@ UniFFI generates the bindings from `rs/web-transport-ffi`. Each `web-transport-f
 |----------|------------------------------------------------------------------------------|--------------|
 | Python   | [`web-transport-rs`](https://pypi.org/project/web-transport-rs/) (PyPI)      | [py/web-transport](py/web-transport) |
 | Kotlin   | `dev.moq:web-transport` (Maven Central)                                      | [kt/](kt/)   |
-| Swift    | `WebTransportFFI.xcframework.zip` (attached to GitHub Releases)              | [swift/](swift/) |
+| Swift    | `web-transport-ffi-<version>-swift.tar.gz` (Swift package with XCFramework)   | [swift/](swift/) |
 
 ### Runtime coverage
 

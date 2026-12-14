@@ -7,7 +7,7 @@ const PACKAGE = resolve(import.meta.dir, "..");
 const ROOT = resolve(PACKAGE, "../..");
 const stage = await mkdtemp(join(tmpdir(), "web-transport-node-runtime-"));
 const env = { ...process.env };
-// Loading must use the artifact inside the packed package.
+// Loading must use the packed platform dependency.
 delete env.NAPI_RS_NATIVE_LIBRARY_PATH;
 delete env.NAPI_RS_FORCE_WASI;
 
@@ -36,6 +36,15 @@ async function run(command: string[], cwd: string, timeoutMs = 15 * 60_000): Pro
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+async function install(directory: string, name: string): Promise<string> {
+	const destination = join(stage, "node_modules", name);
+	await mkdir(destination, { recursive: true });
+	const archive = join(stage, `${basename(name)}.tgz`);
+	await run(["bun", "pm", "pack", "--filename", archive], directory);
+	await run(["tar", "-xzf", archive, "-C", destination, "--strip-components=1"], stage);
+	return destination;
 }
 
 try {
@@ -67,15 +76,25 @@ try {
 	// prepack runs the same TypeScript build as publishing. Only its build
 	// tools come from the checkout; the extracted package has no such link.
 	await symlink(join(ROOT, "node_modules"), join(prepared, "node_modules"), "dir");
-	await run(["bun", "pm", "pack", "--destination", stage], prepared);
-	const archives = (await readdir(stage)).filter((name) => name.endsWith(".tgz"));
-	if (archives.length !== 1) throw new Error(`Expected one packed package, found ${archives.length}`);
-	const installed = join(stage, "node_modules/@moq/web-transport");
-	await mkdir(installed, { recursive: true });
-	await run(["tar", "-xzf", join(stage, archives[0]), "-C", installed, "--strip-components=1"], stage);
-	if (!(await readdir(installed)).some((name) => name.endsWith(".node"))) {
-		throw new Error("The packed package did not contain the native artifact");
+	const installed = await install(prepared, "@moq/web-transport");
+	if ((await readdir(installed, { recursive: true })).some((name) => name.endsWith(".node"))) {
+		throw new Error("The main package must not ship native binaries");
 	}
+
+	// Match the build output to the release manifest without duplicating napi's target mapping.
+	const binaries = (await readdir(prepared)).filter((name) => name.endsWith(".node"));
+	if (binaries.length !== 1) throw new Error(`Expected one native build artifact, found ${binaries.length}`);
+	const [binary] = binaries;
+	const { napi, optionalDependencies } = await Bun.file(join(installed, "package.json")).json();
+	const platforms = await readdir(join(prepared, "npm"));
+	const platform = platforms.find((target) => binary === `${napi.binaryName}.${target}.node`);
+	if (!platform) throw new Error(`No platform package for ${binary}`);
+	const directory = join(prepared, "npm", platform);
+	const { name, version } = await Bun.file(join(directory, "package.json")).json();
+	if (optionalDependencies[name] !== version) throw new Error(`Expected optional dependency ${name}@${version}`);
+	await cp(join(prepared, binary), join(directory, binary));
+	await install(directory, name);
+
 	await cp(join(PACKAGE, "tests/consumer.ts"), join(stage, "consumer.mts"));
 	await run(
 		[

@@ -26,8 +26,7 @@
 		"./dist",
 		"./src",
 		"napi.cjs",
-		"napi.d.cts",
-		"*.node"
+		"napi.d.cts"
 	],
 	"scripts": {
 		"build": "bun run build:native && bun run build:js",
