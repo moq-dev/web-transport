@@ -50,7 +50,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("listening on {}", args.bind);
 
     // Accept new connections.
-    while let Some(conn) = server.accept().await {
+    while let Some(conn) = server.accept().await? {
         // The Debug output redacts credentials, such as the query and header values.
         tracing::info!(request = ?conn.request, "accepted connection");
 

@@ -69,7 +69,7 @@ async fn spawn_server(gso: bool) -> Result<(SocketAddr, tokio::task::JoinHandle<
         .context("server has no local address")?;
 
     let handle = tokio::spawn(async move {
-        if let Some(request) = server.accept().await {
+        if let Some(request) = server.accept().await.expect("server accept") {
             if let Ok(session) = request.ok().await {
                 let _ = session.closed().await;
             }
