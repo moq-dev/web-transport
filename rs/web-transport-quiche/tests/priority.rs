@@ -7,13 +7,13 @@
 //! that finish first must be the ones that asked to.
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use futures::FutureExt;
 use rcgen::{CertifiedKey, KeyPair};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use tokio::sync::{mpsc, Barrier};
+use tokio::sync::mpsc;
 use url::Url;
 use web_transport_quiche::{ClientBuilder, ServerBuilder, Settings};
 
@@ -30,13 +30,8 @@ const PAYLOAD: usize = 256 * 1024;
 /// The streams are split into two tiers of equal size, and the first [`CHECKED`]
 /// completions must all come from the urgent one.
 ///
-/// Deliberately a tier split rather than 32 distinct priorities with a strict
-/// ordering assertion. Ranking decides which *urgency band* a stream lands in, but
-/// the driver still hands quiche send capacity in its own order, so among streams
-/// a band apart the finishing order is not exactly the priority order. Comparing
-/// tiers tests the guarantee the ranking actually makes. It is also the stronger
-/// assertion statistically: ignoring priority entirely would put a stream in the
-/// urgent tier about half the time, so passing by luck runs at 2^-CHECKED.
+/// Streams in one urgency band round-robin. Compare tiers so the order of
+/// reader tasks within a band cannot decide the outcome.
 const CHECKED: usize = 8;
 
 /// Send order for the urgent tier — the upper half of the tags. Far from the other
@@ -140,7 +135,7 @@ async fn spawn_server() -> Result<(SocketAddr, mpsc::UnboundedReceiver<u8>)> {
 
 /// Streams that asked to go first do, even though quiche only has 256 urgencies to
 /// spend and the send order is an `i32`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn higher_priority_finishes_first() -> Result<()> {
     tokio::time::timeout(TIMEOUT, run())
         .await
@@ -154,6 +149,9 @@ async fn run() -> Result<()> {
 
     let mut settings = Settings::default();
     settings.verify_peer = false;
+    // Quiche also caps buffering by the available congestion window. Let one
+    // packet of credit buffer the whole batch without changing the wire pacing.
+    settings.send_capacity_factor = (STREAMS * PAYLOAD).div_ceil(1200) as f64;
 
     let session = ClientBuilder::default()
         .with_settings(settings)
@@ -164,11 +162,7 @@ async fn run() -> Result<()> {
         .await
         .context("client handshake")?;
 
-    // Open and rank every stream *before* any of them writes a byte. Opening is
-    // sequential (`open_uni` awaits), so a writer spawned inside the open loop would
-    // start draining while later streams don't exist yet — the first ones opened
-    // would then win on a head start rather than on priority, whatever the ranking
-    // said. The barrier below puts every stream on the same starting line.
+    // Open and rank every stream before writing any payload.
     //
     // The urgent tier is the *upper* half of the tags, so it is also the half opened
     // last: a backend ignoring priority drains roughly in stream-ID order, which is
@@ -180,17 +174,13 @@ async fn run() -> Result<()> {
         streams.push(send);
     }
 
-    let start = Arc::new(Barrier::new(STREAMS));
-    let mut writers = Vec::with_capacity(STREAMS);
-    for (stream, mut send) in streams.into_iter().enumerate() {
-        let start = start.clone();
-        writers.push(tokio::spawn(async move {
-            start.wait().await;
-            send.write_all(&vec![tag(stream); PAYLOAD]).await?;
-            send.finish()?;
-            send.closed().await?;
-            anyhow::Ok(())
-        }));
+    // On the current-thread runtime the driver cannot run until we yield.
+    // A barrier only makes writers runnable and lets some drain before others run.
+    for (stream, send) in streams.iter_mut().enumerate() {
+        send.write_all(&vec![tag(stream); PAYLOAD])
+            .now_or_never()
+            .context("payload did not fit in the initial send buffer")??;
+        send.finish()?;
     }
 
     let mut order = Vec::with_capacity(CHECKED);
@@ -198,8 +188,8 @@ async fn run() -> Result<()> {
         order.push(finished.recv().await.context("stream never completed")?);
     }
 
-    for writer in writers {
-        writer.await??;
+    for mut send in streams {
+        send.closed().await?;
     }
 
     for tag in &order {
