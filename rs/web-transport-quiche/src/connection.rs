@@ -1061,7 +1061,7 @@ mod tests {
                     anyhow::Ok(
                         server
                             .accept()
-                            .await
+                            .await?
                             .context("no incoming connection")?
                             .accept()
                             .await?,

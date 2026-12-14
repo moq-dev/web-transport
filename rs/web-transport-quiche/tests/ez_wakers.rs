@@ -83,7 +83,7 @@ async fn pair() -> Result<(ez::Connection, ez::Connection)> {
         .context("server has no local address")?;
 
     let server_task = tokio::spawn(async move {
-        let incoming = server.accept().await.context("no connection")?;
+        let incoming = server.accept().await?.context("no connection")?;
         let conn = incoming.accept().await?;
         anyhow::Ok(conn)
     });

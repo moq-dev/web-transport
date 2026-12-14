@@ -109,7 +109,7 @@ async fn drop_recv_keeps_connection_alive() -> Result<()> {
     // every dropped receiver, which makes the resulting per-stream errors
     // deterministic.
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.context("server accept")?;
+        let request = server.accept().await?.context("server accept")?;
         let session = request.ok().await.context("server session")?;
 
         let mut sends = Vec::new();
@@ -200,7 +200,7 @@ async fn write_after_drop_recv_ends_the_stream() -> Result<()> {
     let (mut server, addr) = start_server()?;
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.context("server accept")?;
+        let request = server.accept().await?.context("server accept")?;
         let session = request.ok().await.context("server session")?;
 
         let mut send = session.open_uni().await.context("server open_uni")?;
