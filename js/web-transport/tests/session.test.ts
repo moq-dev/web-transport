@@ -117,6 +117,68 @@ test("a failed TLS connection rejects ready and closed with a session error", as
 	expect(await closed).toBe(ready);
 });
 
+for (const cancel of [false, true]) {
+	test(`getStats rejects and reliability stays pending after a ${cancel ? "close while connecting" : "failed connection"}`, async () => {
+		// The loopback's self-signed certificate fails verification. A close while connecting targets a
+		// silent socket, so it must settle without waiting for a handshake that never completes.
+		const silent = cancel ? createSocket("udp4") : undefined;
+		try {
+			let target = url;
+			if (silent) {
+				await new Promise<void>((resolve) => silent.bind(0, "127.0.0.1", resolve));
+				target = `https://127.0.0.1:${silent.address().port}`;
+			}
+			const client = new Session(target, { serverCertificateDisableVerify: cancel, idleTimeout: 1000 });
+			expect(client.reliability).toBe("pending");
+			const stats = client.getStats().then(
+				() => {
+					throw new Error("expected a rejection");
+				},
+				(err: unknown) => err,
+			);
+			if (cancel) {
+				client.close({ closeCode: 7, reason: "cancel" });
+				expect(await client.closed).toEqual({ closeCode: 7, reason: "cancel" });
+			}
+			const err = await stats;
+			expect(err).toBeInstanceOf(DOMException);
+			expect((err as DOMException).name).toBe("InvalidStateError");
+			expect(client.reliability).toBe("pending");
+		} finally {
+			await new Promise<void>((resolve) => (silent ? silent.close(resolve) : resolve()));
+		}
+	});
+}
+
+test("getStats reports QUIC counters while open and after a graceful close", async () => {
+	const client = new Session(url, { serverCertificateDisableVerify: true });
+	expect(client.reliability).toBe("pending");
+	const early = client.getStats();
+	await client.ready;
+	const peer = accepted.shift() ?? (await new Promise<Session>((resolve) => waiters.push(resolve)));
+	expect(client.reliability).toBe("supports-unreliable");
+	expect(peer.reliability).toBe("supports-unreliable");
+
+	for (const stats of [await early, await client.getStats(), await peer.getStats()]) {
+		expect(stats.datagrams).toEqual({});
+		expect(stats.packetsSent).toBeGreaterThan(0);
+		expect(stats.packetsLost).toBeTypeOf("number");
+		expect(stats.smoothedRtt).toBeGreaterThan(0);
+		expect(stats.minRtt).toBeGreaterThan(0);
+		expect(stats.minRtt).toBeLessThanOrEqual(stats.smoothedRtt ?? 0);
+		// UDP datagrams and their byte totals don't match the spec's QUIC packet and payload counters.
+		expect(stats.packetsReceived).toBeUndefined();
+		expect(stats.bytesSent).toBeUndefined();
+	}
+
+	const before = (await client.getStats()).packetsSent ?? 0;
+	client.close();
+	await client.closed;
+	const after = await client.getStats();
+	expect(after.packetsSent).toBeGreaterThanOrEqual(before);
+	expect(after.smoothedRtt).toBeGreaterThan(0);
+});
+
 test("local and peer closes preserve nonzero application codes and reasons", async () => {
 	const { client, peer } = await connect();
 	const info = { closeCode: 42, reason: "done" };
