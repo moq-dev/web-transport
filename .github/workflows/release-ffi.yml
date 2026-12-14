@@ -203,6 +203,11 @@ jobs:
             --bindings-dir bindings/swift \
             --output release-out
 
+      - name: Build a Swift package consumer
+        env:
+          BUILD_VERSION: ${{ needs.parse-version.outputs.version }}
+        run: ./swift/scripts/check-package.sh "release-out/web-transport-ffi-${BUILD_VERSION}-swift.tar.gz"
+
       - name: Upload Swift package
         uses: actions/upload-artifact@v7
         with:
