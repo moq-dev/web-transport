@@ -10,7 +10,7 @@ Keep living development plans under `quest/`, ordered by priority horizon. Each 
 
 The initial backlog prioritizes safety and regression foundations, then binding coverage/configuration/documentation, then optional metrics and measured optimization. External conditions remain visible as ready quests rather than hidden blockers. Existing PRs retain ownership of their implementation work.
 
-Retire the legacy `a0` and `a1` acts after [the Noq PR](https://github.com/moq-dev/web-transport/pull/492) and [the Iroh PR](https://github.com/moq-dev/web-transport/pull/493) merge or release their claims. Use `quest mv` to move remaining quests to `m0`, then remove the emptied act READMEs.
+Retire the legacy `a1` act after [the Iroh PR](https://github.com/moq-dev/web-transport/pull/493) merges or releases its claim. Use `quest mv` to move remaining quests to `m0`, then remove the emptied act README.
 
 QMux here gets bug fixes only. MoQ tracks its [Rust](https://github.com/moq-dev/moq/blob/main/quest/m3/release/qmux-rs-retire.md) and [JavaScript](https://github.com/moq-dev/moq/blob/main/quest/m3/release/qmux-js-retire.md) retirement plans.
 
