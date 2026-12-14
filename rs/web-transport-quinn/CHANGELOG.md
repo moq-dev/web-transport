@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Move stream acceptance to kio 0.7. No caller changes are required.
+
 - [**breaking**] Replace `req.remote_address()` with `req.conn().remote_address()`.
   Deref `Request` to access `ConnectRequest` instead of calling `connect()`.
   Use session accept methods instead of `SessionAccept`, import `kio` directly,

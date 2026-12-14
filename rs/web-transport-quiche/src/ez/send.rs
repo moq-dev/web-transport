@@ -542,17 +542,17 @@ impl AsyncWrite for SendStream {
         buf: &[u8],
     ) -> Poll<Result<usize, io::Error>> {
         let mut buf = io::Cursor::new(buf);
-        let waiter = self.parked.hold(cx);
-        let res = self.poll_write_buf(&waiter, &mut buf);
-        self.parked.settle(&res);
+        let mut parked = std::mem::take(&mut self.parked);
+        let res = parked.poll(cx, |waiter| self.poll_write_buf(waiter, &mut buf));
+        self.parked = parked;
 
         res.map_err(io::Error::other)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), io::Error>> {
-        let waiter = self.parked.hold(cx);
-        let res = self.poll_flushed(&waiter);
-        self.parked.settle(&res);
+        let mut parked = std::mem::take(&mut self.parked);
+        let res = parked.poll(cx, |waiter| self.poll_flushed(waiter));
+        self.parked = parked;
 
         res.map_err(io::Error::other)
     }
@@ -571,9 +571,9 @@ impl AsyncWrite for SendStream {
             Err(e) => return Poll::Ready(Err(io::Error::other(e))),
         }
 
-        let waiter = self.parked.hold(cx);
-        let res = self.poll_closed(&waiter);
-        self.parked.settle(&res);
+        let mut parked = std::mem::take(&mut self.parked);
+        let res = parked.poll(cx, |waiter| self.poll_closed(waiter));
+        self.parked = parked;
 
         res.map_err(io::Error::other)
     }

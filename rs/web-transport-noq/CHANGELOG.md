@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Move stream acceptance to kio 0.7. No caller changes are required.
+
 - [**breaking**] Deref `Request` to access `ConnectRequest` instead of calling `connect()`.
   Use session accept methods instead of `SessionAccept`, import `kio` directly,
   and use the client builder instead of naming `NoCertificateVerification`.
