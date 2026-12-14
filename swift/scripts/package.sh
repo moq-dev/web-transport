@@ -1,34 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Assemble the web-transport-ffi Swift Package: bundle per-target static libs
-# into an XCFramework, copy the uniffi-generated Swift source, rewrite the
-# Package.swift binary URL+checksum, and tar the result.
-#
-# Designed to run after rs/web-transport-ffi/build.sh produces per-target outputs.
-# Only macOS hosts can run this (xcodebuild is required).
-#
-# Usage:
-#   swift/scripts/package.sh --version 0.0.0-dev --lib-dir dist --output dist
-#
-#   --version       Version baked into Package.swift.
-#   --lib-dir       Directory containing per-target web-transport-ffi outputs.
-#   --output        Destination directory for the .tar.gz + xcframework.zip.
-#   --bindings-dir  Directory with uniffi-bindgen swift output (defaults to
-#                   "$LIB_DIR/bindings").
-#   --release-url   Release URL prefix used as the XCFramework download
-#                   target. Defaults to the upstream GitHub Releases URL;
-#                   override when publishing from a fork.
+# Assemble a self-contained Swift package and a standalone XCFramework zip on macOS.
+# Usage: swift/scripts/package.sh --version 0.0.0-dev --lib-dir dist \
+#            --bindings-dir dist/bindings/swift --output release-out
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SWIFT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-WORKSPACE_DIR="$(cd "$SWIFT_DIR/.." && pwd)"
 
 VERSION=""
 LIB_DIR=""
 OUTPUT_DIR=""
 BINDINGS_DIR=""
-RELEASE_URL_BASE="https://github.com/moq-dev/web-transport/releases/download"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -36,7 +19,6 @@ while [[ $# -gt 0 ]]; do
         --lib-dir) LIB_DIR="$2"; shift 2;;
         --output) OUTPUT_DIR="$2"; shift 2;;
         --bindings-dir) BINDINGS_DIR="$2"; shift 2;;
-        --release-url) RELEASE_URL_BASE="$2"; shift 2;;
         -h|--help)
             grep '^#' "$0" | sed 's/^# \{0,1\}//'
             exit 0
@@ -48,18 +30,12 @@ done
 [[ -z "$VERSION" ]] && { echo "Error: --version is required" >&2; exit 1; }
 [[ -z "$LIB_DIR" ]] && { echo "Error: --lib-dir is required" >&2; exit 1; }
 [[ -z "$OUTPUT_DIR" ]] && OUTPUT_DIR="dist"
-[[ -z "$BINDINGS_DIR" ]] && BINDINGS_DIR="$LIB_DIR/bindings"
+[[ -z "$BINDINGS_DIR" ]] && { echo "Error: --bindings-dir is required" >&2; exit 1; }
 
 [[ "$(uname)" == "Darwin" ]] || { echo "Error: package.sh requires macOS (xcodebuild)" >&2; exit 1; }
 command -v xcodebuild >/dev/null || { echo "Error: xcodebuild not found" >&2; exit 1; }
-command -v swift >/dev/null || { echo "Error: swift not found" >&2; exit 1; }
 
 mkdir -p "$OUTPUT_DIR"
-# Normalize to an absolute path: later steps (zip, swift package
-# compute-checksum) run from cd'd subshells, so a relative OUTPUT_DIR
-# would resolve against the wrong cwd.
-OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
-
 STAGING=$(mktemp -d)
 trap 'rm -rf "$STAGING"' EXIT
 
@@ -101,15 +77,9 @@ xcodebuild -create-xcframework \
     -library "$MAC_UNIVERSAL" -headers "$HEADERS_DIR" \
     -output "$XCF"
 
-# --- Zip and checksum the XCFramework ---
+# Preserve the standalone download alongside the package.
 XCF_ZIP="$OUTPUT_DIR/WebTransportFFI.xcframework.zip"
-rm -f "$XCF_ZIP"
-(cd "$STAGING" && zip -r -q "$XCF_ZIP" "$(basename "$XCF")")
-
-# Move/copy to absolute path before computing checksum (swift requires
-# it to live in a package).
-CHECKSUM=$(cd "$SWIFT_DIR" && swift package compute-checksum "$XCF_ZIP")
-echo "XCFramework checksum: $CHECKSUM"
+ditto -c -k --keepParent "$XCF" "$XCF_ZIP"
 
 # --- Assemble Swift package staging dir ---
 PKG_NAME="web-transport-ffi-${VERSION}-swift"
@@ -120,12 +90,8 @@ cp -R "$SWIFT_DIR/Sources/WebTransport/." "$PKG_STAGE/Sources/WebTransport/"
 cp -R "$SWIFT_DIR/Tests/WebTransportTests/." "$PKG_STAGE/Tests/WebTransportTests/"
 cp "$BINDINGS_DIR/web_transport.swift" "$PKG_STAGE/Sources/WebTransportFFI/Generated.swift"
 
-# Generate Package.swift with the final URL+checksum.
-URL="${RELEASE_URL_BASE}/web-transport-ffi-v${VERSION}/WebTransportFFI.xcframework.zip"
-sed -e "s|REPLACE_VERSION|${VERSION}|g" \
-    -e "s|REPLACE_CHECKSUM|${CHECKSUM}|g" \
-    -e "s|https://github.com/moq-dev/web-transport/releases/download/web-transport-ffi-vREPLACE_VERSION/WebTransportFFI.xcframework.zip|${URL}|g" \
-    "$SWIFT_DIR/Package.swift" > "$PKG_STAGE/Package.swift"
+cp "$SWIFT_DIR/Package.swift" "$PKG_STAGE/"
+mv "$XCF" "$PKG_STAGE/"
 
 # --- Archive ---
 ARCHIVE="$OUTPUT_DIR/${PKG_NAME}.tar.gz"

@@ -6,13 +6,26 @@ See the [package and backend selection guide](../PACKAGE-SELECTION.md) for alter
 
 ## Install
 
-The package is distributed as a GitHub Release asset on the [moq-dev/web-transport](https://github.com/moq-dev/web-transport) repo. There is **no SPM mirror yet**, so SPM cannot resolve a `https://github.com/...` URL directly until one is set up.
+Requires Swift 5.9 or later and macOS 12 or iOS 16 or later.
 
-For now, consume the package locally by downloading the `web-transport-ffi-${VERSION}-swift.tar.gz` archive attached to the matching `web-transport-ffi-v*` release and adding it as a path-based dependency:
+Download `web-transport-ffi-<version>-swift.tar.gz` from a
+[web-transport-ffi release](https://github.com/moq-dev/web-transport/releases)
+that includes the bundled XCFramework. Extract it and rename the extracted
+directory to `Vendor/WebTransport` in your project. The archive includes the
+generated Swift bindings and native libraries for macOS, iOS and iOS Simulator.
+
+Add the local package to your `Package.swift` and its product to your target:
 
 ```swift
-.package(path: "/path/to/web-transport-ffi-${VERSION}-swift"),
+dependencies: [.package(path: "Vendor/WebTransport")],
+targets: [
+    .target(name: "MyApp", dependencies: [
+        .product(name: "WebTransport", package: "WebTransport"),
+    ]),
+]
 ```
+
+Use `import WebTransport` to access the generated API, including `Client` and `Session`.
 
 ## Certificate verification
 
@@ -59,23 +72,25 @@ unbuffered phase messages identify the last lifecycle operation. The command lea
 developer-generated bindings untouched.
 It does not publish or test the release XCFramework platform matrix or iOS simulators.
 
-To compute the XCFramework checksum yourself for a local `Package.swift` edit:
+To check a locally assembled release archive with Xcode, build an external
+executable for macOS and iOS that imports the wrapper and references the generated `Client`:
 
 ```sh
-swift package compute-checksum WebTransportFFI.xcframework.zip
+nix develop --command just test-swift-package release-out/web-transport-ffi-*-swift.tar.gz
 ```
 
 ## Layout
 
 ```text
 swift/
-  Package.swift                       Manifest (URL+checksum rewritten by package.sh at release time)
+  Package.swift                       Release manifest referencing the bundled XCFramework
+  WebTransportFFI.xcframework/        Native libraries and web_transportFFI C module (release only)
   Sources/
     WebTransport/                     Ergonomic shim re-exporting WebTransportFFI
     WebTransportFFI/                  UniFFI-generated Swift (populated in release packages, gitignored)
   Tests/WebTransportTests/            Package tests (included in release archives)
   Tests/HostTests/                    macOS host runtime tests (check.sh only)
-  scripts/                            check.sh, package.sh
+  scripts/                            check.sh, package.sh, check-package.sh
 ```
 
 ## Rejection diagnostics
