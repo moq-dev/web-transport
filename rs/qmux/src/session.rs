@@ -4893,7 +4893,8 @@ mod datagram_recv_tests {
     /// [`raw_peer`], with the raw peer advertising `client_cfg`'s parameters.
     async fn raw_peer_with(server_cfg: Config, client_cfg: Config) -> (Session, DuplexStream) {
         let (server_io, mut raw) = tokio::io::duplex(1024 * 1024);
-        let transport = Stream::new(server_io, Version::QMux01, server_cfg.max_record_size);
+        let transport =
+            Stream::new(server_io, Version::QMux01, server_cfg.max_record_size).unwrap();
         let accept = tokio::spawn(Session::accept(transport, server_cfg));
 
         let client_params = client_cfg.to_transport_params();
@@ -5217,7 +5218,8 @@ mod qmux02_recv_tests {
         DuplexStream,
     ) {
         let (server_io, raw) = tokio::io::duplex(1024 * 1024);
-        let transport = ByteStream::new(server_io, Version::QMux02, server_cfg.max_record_size);
+        let transport =
+            ByteStream::new(server_io, Version::QMux02, server_cfg.max_record_size).unwrap();
         (tokio::spawn(Session::accept(transport, server_cfg)), raw)
     }
 
@@ -5375,7 +5377,8 @@ mod qmux02_recv_tests {
     async fn reset_stream_at_without_negotiation_rejected() {
         let server_cfg = Config::new(Version::QMux01);
         let (server_io, mut raw) = tokio::io::duplex(1024 * 1024);
-        let transport = ByteStream::new(server_io, Version::QMux01, server_cfg.max_record_size);
+        let transport =
+            ByteStream::new(server_io, Version::QMux01, server_cfg.max_record_size).unwrap();
         let accept = tokio::spawn(Session::accept(transport, server_cfg));
 
         let params = Frame::TransportParameters(Config::new(Version::QMux01).to_transport_params())

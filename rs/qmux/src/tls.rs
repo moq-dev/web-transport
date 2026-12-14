@@ -4,14 +4,29 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::TlsConnector;
 
 use crate::tcp::socket_stats;
-use crate::transport::Stream;
+use crate::transport::build_stream_session;
 use crate::{alpn, Config, Error, Session, Version};
+
+fn negotiated_protocol(
+    alpn: Option<&[u8]>,
+    require_protocol: bool,
+) -> Result<(Version, Option<String>), Error> {
+    let wire = alpn.ok_or_else(|| Error::InvalidProtocol("<none>".into()))?;
+    let wire =
+        std::str::from_utf8(wire).map_err(|_| Error::InvalidProtocol(format!("{wire:?}")))?;
+    let (version, protocol) = alpn::parse(Some(wire));
+    if !version.is_qmux() || (require_protocol && protocol.is_none()) {
+        return Err(Error::InvalidProtocol(wire.into()));
+    }
+    tracing::debug!(?version, ?protocol, "TLS negotiated ALPN");
+    Ok((version, protocol))
+}
 
 /// A QMux client over TLS that advertises `(alpn, versions)` entries.
 ///
 /// Each entry's `versions` slice is expanded into the TLS ALPN list as
 /// `{v.prefix()}{alpn}` per version (empty = every QMux draft this crate knows
-/// about). The bare version ALPNs ([`ALPNS`](crate::ALPNS)) are appended as
+/// about). The bare QMux draft ALPNs are appended as
 /// well unless [`require_protocol`](Client::require_protocol) is set, in which
 /// case only the prefixed pairs are offered. The peer's chosen
 /// ALPN determines the QMux wire-format version; the `alpn_protocols` field on
@@ -60,7 +75,7 @@ impl Client {
     }
 
     /// Offer only the prefixed `(alpn, version)` pairs, suppressing the bare
-    /// version ALPNs ([`ALPNS`](crate::ALPNS)) offered by default.
+    /// QMux draft ALPNs offered by default.
     pub fn require_protocol(mut self) -> Self {
         self.require_protocol = true;
         self
@@ -84,7 +99,7 @@ impl Client {
             .protocols
             .iter()
             .map(|(a, vs)| (a.as_str(), vs.as_slice()));
-        let prefixed = alpn::build(entries, self.require_protocol)?;
+        let prefixed = alpn::build(entries, self.require_protocol, alpn::QMUX_VERSIONS)?;
 
         let stream = TcpStream::connect(&addr).await?;
         // Read the socket's stats handle before TLS takes ownership; the kernel's
@@ -103,29 +118,12 @@ impl Client {
         let connector = TlsConnector::from(Arc::new(config));
         let tls_stream = connector.connect(server_name, stream).await?;
 
-        let negotiated = tls_stream.get_ref().1.alpn_protocol();
-        let negotiated_str = negotiated.and_then(|a| std::str::from_utf8(a).ok());
-        tracing::debug!(?negotiated_str, "TLS negotiated ALPN");
-
-        let (version, protocol) = alpn::parse(negotiated_str);
-        tracing::debug!(?version, ?protocol, "parsed ALPN");
-
-        // In strict mode an unrecognized or absent ALPN would otherwise fall
-        // through to the legacy `webtransport` wire format with no app protocol,
-        // silently downgrading the negotiation we promised to enforce.
-        if self.require_protocol && protocol.is_none() {
-            return Err(Error::InvalidProtocol(
-                negotiated_str.unwrap_or("<none>").to_string(),
-            ));
-        }
-
-        let session_config = self.session.clone().with_negotiated(version, protocol);
-        let mut transport = Stream::new(tls_stream, version, session_config.max_record_size);
-        if let Some(stats) = socket_stats {
-            transport = transport.with_socket_stats(stats);
-        }
-        // `connect` awaits the peer's transport parameters so `protocol()` is resolved.
-        Session::connect(transport, session_config).await
+        let (version, protocol) = negotiated_protocol(
+            tls_stream.get_ref().1.alpn_protocol(),
+            self.require_protocol,
+        )?;
+        let config = self.session.clone().with_negotiated(version, protocol);
+        build_stream_session(tls_stream, config, false, socket_stats).await
     }
 }
 
@@ -135,7 +133,7 @@ impl Client {
 /// `alpn_protocols` already set on the supplied `rustls::ServerConfig`; the QMux
 /// wire-format version is then derived from the negotiated ALPN. Callers
 /// building that ALPN list should use `{version.prefix()}{alpn}` for each
-/// supported pair (e.g. `"qmux-01.moq-lite-04"`).
+/// supported pair (e.g. `"qmux-01.moq-lite-04"`). Both endpoints require a negotiated QMux ALPN.
 #[derive(Clone)]
 pub struct Server {
     config: Arc<rustls::ServerConfig>,
@@ -170,19 +168,9 @@ impl Server {
         let acceptor = TlsAcceptor::from(self.config.clone());
         let tls_stream = acceptor.accept(stream).await?;
 
-        let negotiated = tls_stream.get_ref().1.alpn_protocol();
-        let negotiated_str = negotiated.and_then(|a| std::str::from_utf8(a).ok());
-        tracing::debug!(?negotiated_str, "TLS accepted, negotiated ALPN");
-
-        let (version, protocol) = alpn::parse(negotiated_str);
-        tracing::debug!(?version, ?protocol, "parsed ALPN");
-
-        let session_config = self.session.clone().with_negotiated(version, protocol);
-        let mut transport = Stream::new(tls_stream, version, session_config.max_record_size);
-        if let Some(stats) = socket_stats {
-            transport = transport.with_socket_stats(stats);
-        }
-        // `accept` awaits the peer's transport parameters so `protocol()` is resolved.
-        Session::accept(transport, session_config).await
+        let (version, protocol) =
+            negotiated_protocol(tls_stream.get_ref().1.alpn_protocol(), false)?;
+        let config = self.session.clone().with_negotiated(version, protocol);
+        build_stream_session(tls_stream, config, true, socket_stats).await
     }
 }
