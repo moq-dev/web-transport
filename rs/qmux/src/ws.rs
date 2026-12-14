@@ -277,7 +277,7 @@ impl Client {
             .protocols
             .iter()
             .map(|(a, vs)| (a.as_str(), vs.as_slice()));
-        let protocol_value = alpn::build(entries, self.require_protocol)?.join(", ");
+        let protocol_value = alpn::build(entries, self.require_protocol, Version::ALL)?.join(", ");
 
         request.headers_mut().insert(
             http::header::SEC_WEBSOCKET_PROTOCOL,
@@ -449,7 +449,7 @@ impl Server {
             .protocols
             .iter()
             .map(|(a, vs)| (a.as_str(), vs.as_slice()));
-        let supported = alpn::build(entries, self.require_protocol)?;
+        let supported = alpn::build(entries, self.require_protocol, Version::ALL)?;
 
         let callback = move |req: &server::Request,
                              mut response: server::Response|

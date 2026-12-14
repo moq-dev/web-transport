@@ -6045,6 +6045,7 @@ dependencies = [
 name = "web-transport-ffi"
 version = "0.3.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "http",
  "jni 0.22.4",
@@ -6068,6 +6069,7 @@ dependencies = [
 name = "web-transport-iroh"
 version = "0.9.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "http",
  "iroh",

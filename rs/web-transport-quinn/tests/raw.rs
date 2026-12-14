@@ -161,6 +161,22 @@ async fn connect_raw() -> Result<(quinn::Connection, quinn::Connection)> {
     Ok((client_conn, server_conn))
 }
 
+// Exercise HTTP/3 directly over the raw pair so the peer can send invalid SETTINGS.
+#[tokio::test]
+async fn invalid_wt_enabled_closes_connection_with_settings_error() -> Result<()> {
+    let (client, server) = connect_raw().await?;
+    let mut control = client.open_uni().await?;
+    control
+        .write_all(&[0, 4, 5, 0xac, 0x7c, 0xf0, 0, 2])
+        .await?;
+    assert!(web_transport_quinn::Request::accept(server).await.is_err());
+    let quinn::ConnectionError::ApplicationClosed(close) = client.closed().await else {
+        anyhow::bail!("expected HTTP/3 connection close");
+    };
+    assert_eq!(close.error_code, 0x109u32.into());
+    Ok(())
+}
+
 /// The ALPN the peers negotiated, as an accept path would read it.
 fn negotiated_alpn(conn: &quinn::Connection) -> Result<String> {
     let data = conn

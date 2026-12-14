@@ -142,6 +142,10 @@ test-browser: harness-build
 test-swift:
 	./swift/scripts/check.sh
 
+# Compile a Swift release tarball as a path dependency for macOS and iOS.
+test-swift-package archive:
+	./swift/scripts/check-package.sh {{quote(archive)}}
+
 # Build and exercise the Linux Kotlin/JVM JAR, including its packaged native library.
 test-kotlin:
 	./kt/scripts/check.sh

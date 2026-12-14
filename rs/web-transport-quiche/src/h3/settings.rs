@@ -10,7 +10,7 @@ pub enum SettingsError {
     #[error("quic stream was closed early")]
     UnexpectedEnd,
 
-    #[error("protocol error: {0}")]
+    #[error("protocol error")]
     Proto(#[from] web_transport_proto::SettingsError),
 
     #[error("WebTransport is not supported")]
@@ -19,12 +19,13 @@ pub enum SettingsError {
     #[error("connection error")]
     Connection(#[from] ez::ConnectionError),
 
-    #[error("stream error: {0}")]
+    #[error("stream error")]
     Stream(#[from] ez::StreamError),
 }
 
 /// HTTP/3 SETTINGS frame exchange for WebTransport support negotiation.
 pub struct Settings {
+    pub(crate) peer: web_transport_proto::Settings,
     // Held only so the control streams stay open until dropped.
     _send: ez::SendStream,
     _recv: ez::RecvStream,
@@ -39,16 +40,25 @@ impl Settings {
         let send = Self::open(conn);
 
         // Run both tasks concurrently until one errors or they both complete.
-        let (send, recv) = try_join!(send, recv)?;
+        let (send, (recv, peer)) = try_join!(send, recv)?;
         Ok(Self {
+            peer,
             _send: send,
             _recv: recv,
         })
     }
 
-    async fn accept(conn: &ez::Connection) -> Result<ez::RecvStream, SettingsError> {
+    async fn accept(
+        conn: &ez::Connection,
+    ) -> Result<(ez::RecvStream, web_transport_proto::Settings), SettingsError> {
         let mut recv = conn.accept_uni().await?;
-        let settings = web_transport_proto::Settings::read(&mut recv).await?;
+        let settings = web_transport_proto::Settings::read(&mut recv)
+            .await
+            .inspect_err(|err| {
+                if matches!(err, web_transport_proto::SettingsError::InvalidWtEnabled(_)) {
+                    conn.close(0x109, "invalid SETTINGS_WT_ENABLED");
+                }
+            })?;
 
         tracing::debug!("received SETTINGS frame: {settings:?}");
 
@@ -56,7 +66,7 @@ impl Settings {
             return Err(SettingsError::WebTransportUnsupported);
         }
 
-        Ok(recv)
+        Ok((recv, settings))
     }
 
     async fn open(conn: &ez::Connection) -> Result<ez::SendStream, SettingsError> {

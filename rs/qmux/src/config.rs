@@ -86,10 +86,10 @@ pub struct Config {
     /// How often to send a `QX_PING` request purely to measure round-trip time,
     /// reported by [`Session::stats`](web_transport_trait::Session::stats).
     ///
-    /// Separate from the keep-alive ping, which is activity-gated and so never
-    /// fires while an application is actively sending. A zero duration disables
-    /// RTT measurement, leaving [`Stats::rtt`](web_transport_trait::Stats::rtt)
-    /// as `None`. Only the record-framed drafts (QMux01+) carry `QX_PING`.
+    /// Separate from the keep-alive ping, which fires on silence in either
+    /// direction. Zero disables periodic RTT probes. Keep-alive replies and
+    /// socket statistics can still supply RTT samples. Only the record-framed
+    /// drafts (QMux01+) carry `QX_PING`.
     /// Default: 1s.
     pub rtt_interval: Duration,
 }

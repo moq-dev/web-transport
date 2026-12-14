@@ -11,11 +11,11 @@ pub enum SessionError {
     #[error("local closed: code={0} reason={1}")]
     Local(u32, String),
 
-    #[error("connection error: {0}")]
-    Connection(ez::ConnectionError),
+    #[error("connection error")]
+    Connection(#[source] ez::ConnectionError),
 
-    #[error("invalid stream header: {0}")]
-    Header(ez::StreamError),
+    #[error("invalid stream header")]
+    Header(#[source] ez::StreamError),
 
     #[error("unknown session")]
     Unknown,
@@ -24,7 +24,7 @@ pub enum SessionError {
 /// An error when reading from or writing to a WebTransport stream.
 #[derive(thiserror::Error, Debug)]
 pub enum StreamError {
-    #[error("session error: {0}")]
+    #[error("session error")]
     Session(#[from] SessionError),
 
     #[error("reset stream: {0}")]

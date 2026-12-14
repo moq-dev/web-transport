@@ -10,7 +10,7 @@ pub enum ConnectError {
     #[error("quic stream was closed early")]
     UnexpectedEnd,
 
-    #[error("protocol error: {0}")]
+    #[error("protocol error")]
     Proto(#[from] web_transport_proto::ConnectError),
 
     #[error("connection error")]

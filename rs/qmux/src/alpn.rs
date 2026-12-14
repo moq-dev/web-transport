@@ -5,7 +5,7 @@
 //! is emitted once per version, in order. An empty `versions` slice means
 //! "every QMux draft this crate knows about" (see [`QMUX_VERSIONS`]).
 //!
-//! Bare version ALPNs (`qmux-02`, `qmux-01`, `qmux-00`, `webtransport`, no app
+//! Bare version ALPNs (`qmux-02`, `qmux-01`, `qmux-00`, plus `webtransport` on WebSocket, no app
 //! protocol attached) are advertised/accepted by default, so a peer that only
 //! knows a wire-format version can still connect. Set the `require_protocol`
 //! flag to suppress them and advertise/accept only the configured prefixed pairs.
@@ -33,18 +33,18 @@ pub(crate) fn expand_versions(versions: &[Version]) -> &[Version] {
 /// Build the ALPN list from `(alpn, versions)` entries.
 ///
 /// Each entry emits `{v.prefix()}{alpn}` per version in `expand_versions(versions)`.
-/// Unless `require_protocol` is set, the bare version ALPNs (`qmux-02`,
-/// `qmux-01`, `qmux-00`, `webtransport`) are appended after the prefixed pairs
+/// Unless `require_protocol` is set, append the transport's bare versions
 /// as a fallback for peers that don't want to commit to an app protocol.
 ///
 /// Suitable for TLS ALPN or WebSocket `Sec-WebSocket-Protocol`.
 ///
 /// Fails with [`Error::InvalidProtocol`] when an entry lists
 /// `Version::WebTransport`: that format has no prefixed form, and its bare
-/// ALPN is controlled by `require_protocol`.
+/// ALPN is available only on WebSocket.
 pub(crate) fn build<'a>(
     entries: impl IntoIterator<Item = (&'a str, &'a [Version])>,
     require_protocol: bool,
+    bare: &[Version],
 ) -> Result<Vec<String>, Error> {
     let mut out: Vec<String> = Vec::new();
     for (alpn, versions) in entries {
@@ -58,7 +58,7 @@ pub(crate) fn build<'a>(
     }
     if !require_protocol {
         // Every bare version ALPN, newest first.
-        for &v in Version::ALL {
+        for &v in bare {
             out.push(v.alpn().to_string());
         }
     }
@@ -100,7 +100,12 @@ mod tests {
 
     #[test]
     fn build_appends_bare_alpns_by_default() {
-        let out = build([("moq-lite-04", &[Version::QMux01][..])], false).unwrap();
+        let out = build(
+            [("moq-lite-04", &[Version::QMux01][..])],
+            false,
+            Version::ALL,
+        )
+        .unwrap();
         assert_eq!(
             out,
             vec![
@@ -121,6 +126,7 @@ mod tests {
                 ("moq-transport-17", &[Version::QMux00][..]),
             ],
             true,
+            Version::ALL,
         )
         .unwrap();
         assert_eq!(out, vec!["qmux-01.moq-lite-04", "qmux-00.moq-transport-17"]);
@@ -128,7 +134,7 @@ mod tests {
 
     #[test]
     fn build_expands_empty_versions_to_all_qmux_drafts() {
-        let out = build([("moq-lite-04", &[][..])], true).unwrap();
+        let out = build([("moq-lite-04", &[][..])], true, Version::ALL).unwrap();
         assert_eq!(
             out,
             vec![
@@ -144,6 +150,7 @@ mod tests {
         let out = build(
             [("moq-lite-04", &[Version::QMux00, Version::QMux01][..])],
             true,
+            Version::ALL,
         )
         .unwrap();
         assert_eq!(out, vec!["qmux-00.moq-lite-04", "qmux-01.moq-lite-04"]);
@@ -152,14 +159,14 @@ mod tests {
     #[test]
     fn build_empty_by_default_emits_only_bare_alpns() {
         let entries: [(&str, &[Version]); 0] = [];
-        let out = build(entries, false).unwrap();
+        let out = build(entries, false, Version::ALL).unwrap();
         assert_eq!(out, vec!["qmux-02", "qmux-01", "qmux-00", "webtransport"]);
     }
 
     #[test]
     fn build_empty_with_require_protocol_emits_nothing() {
         let entries: [(&str, &[Version]); 0] = [];
-        let out = build(entries, true).unwrap();
+        let out = build(entries, true, Version::ALL).unwrap();
         assert!(out.is_empty());
     }
 
@@ -168,6 +175,7 @@ mod tests {
         let err = build(
             [("test", &[Version::QMux01, Version::WebTransport][..])],
             false,
+            Version::ALL,
         )
         .unwrap_err();
         assert!(matches!(err, Error::InvalidProtocol(wire) if wire == "webtransport.test"));

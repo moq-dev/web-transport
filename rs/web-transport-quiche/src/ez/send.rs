@@ -3,7 +3,7 @@ use std::{
     collections::VecDeque,
     io,
     pin::Pin,
-    task::{ready, Context, Poll, Waker},
+    task::{Context, Poll, Waker},
 };
 use tokio_quiche::quiche::{self};
 
@@ -194,7 +194,7 @@ impl SendState {
                 Ok(n) => n,
                 // Out of connection-level capacity, so retry once writable again.
                 // The same error also covers a collected stream, which the
-                // `stream_writable` registration below reports as gone.
+                // capacity check below reports as gone.
                 Err(quiche::Error::Done) => 0,
                 Err(e) => return self.closed_by(e),
             };
@@ -210,11 +210,6 @@ impl SendState {
 
                 let remaining = chunk.split_off(n);
                 self.queued.push_front(remaining);
-
-                // Register a `stream_writable_next` callback when at least one byte is ready to send.
-                if let Err(e) = qconn.stream_writable(self.id.into(), 1) {
-                    return self.closed_by(e);
-                }
 
                 break;
             }
@@ -234,6 +229,15 @@ impl SendState {
             Ok(capacity) => capacity,
             Err(e) => return self.closed_by(e),
         };
+
+        // A writable callback can drain the queue before its application
+        // notification runs. If another stream spent the connection credit
+        // in between, even an empty flush must rearm the next writable edge.
+        if self.capacity == 0 {
+            if let Err(e) = qconn.stream_writable(self.id.into(), 1) {
+                return self.closed_by(e);
+            }
+        }
 
         // A flush waiter can make progress as soon as the internal queue has
         // drained, even if there is no capacity available for another write.
@@ -542,10 +546,7 @@ impl AsyncWrite for SendStream {
         let res = self.poll_write_buf(&waiter, &mut buf);
         self.parked.settle(&res);
 
-        match ready!(res) {
-            Ok(n) => Poll::Ready(Ok(n)),
-            Err(e) => Poll::Ready(Err(io::Error::other(e.to_string()))),
-        }
+        res.map_err(io::Error::other)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), io::Error>> {
@@ -553,7 +554,7 @@ impl AsyncWrite for SendStream {
         let res = self.poll_flushed(&waiter);
         self.parked.settle(&res);
 
-        res.map_err(|e| io::Error::other(e.to_string()))
+        res.map_err(io::Error::other)
     }
 
     fn poll_shutdown(
@@ -563,18 +564,18 @@ impl AsyncWrite for SendStream {
         match self.is_finished() {
             Ok(false) => {
                 if let Err(e) = self.finish() {
-                    return Poll::Ready(Err(io::Error::other(e.to_string())));
+                    return Poll::Ready(Err(io::Error::other(e)));
                 }
             }
             Ok(true) => {}
-            Err(e) => return Poll::Ready(Err(io::Error::other(e.to_string()))),
+            Err(e) => return Poll::Ready(Err(io::Error::other(e))),
         }
 
         let waiter = self.parked.hold(cx);
         let res = self.poll_closed(&waiter);
         self.parked.settle(&res);
 
-        res.map_err(|e| io::Error::other(e.to_string()))
+        res.map_err(io::Error::other)
     }
 }
 

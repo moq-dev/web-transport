@@ -30,8 +30,8 @@ async fn pair(client_cfg: Config, server_cfg: Config) -> (Session, Session) {
     tokio::spawn(delay(client_rx, server_tx));
     tokio::spawn(delay(server_rx, client_tx));
 
-    let client = Stream::new(client_io, client_cfg.version, client_cfg.max_record_size);
-    let server = Stream::new(server_io, server_cfg.version, server_cfg.max_record_size);
+    let client = Stream::new(client_io, client_cfg.version, client_cfg.max_record_size).unwrap();
+    let server = Stream::new(server_io, server_cfg.version, server_cfg.max_record_size).unwrap();
     let (client, server) = tokio::join!(
         Session::connect(client, client_cfg),
         Session::accept(server, server_cfg),
@@ -85,8 +85,8 @@ async fn both_ends_measure_rtt() {
     assert_eq!(server.stats().rtt(), Some(2 * LATENCY), "server");
 }
 
-/// RTT is measured while the application is actively sending, which is exactly
-/// when the activity-gated keep-alive ping never fires.
+/// RTT is measured while the application is actively sending, well before
+/// the first idle probe.
 #[tokio::test(start_paused = true)]
 async fn measures_rtt_under_load() {
     let (client, _server) = pair(probing(Version::QMux02), probing(Version::QMux02)).await;
@@ -110,7 +110,6 @@ async fn measures_rtt_under_load() {
     assert!(!busy.is_finished(), "the busy sender stopped early");
     busy.abort();
 
-    // The busy side is the one whose keep-alive never fires.
     assert_eq!(
         client.stats().rtt(),
         Some(2 * LATENCY),
@@ -176,14 +175,16 @@ async fn pair_with_socket_stats(client_cfg: Config, server_cfg: Config) -> (Sess
         let (sock, _) = listener.accept().await.unwrap();
         let stats = stats(&sock);
         let transport = Stream::new(sock, server_cfg.version, server_cfg.max_record_size)
+            .unwrap()
             .with_socket_stats(stats);
         Session::accept(transport, server_cfg).await.unwrap()
     });
 
     let sock = TcpStream::connect(addr).await.unwrap();
     let stats = stats(&sock);
-    let transport =
-        Stream::new(sock, client_cfg.version, client_cfg.max_record_size).with_socket_stats(stats);
+    let transport = Stream::new(sock, client_cfg.version, client_cfg.max_record_size)
+        .unwrap()
+        .with_socket_stats(stats);
     let client = Session::connect(transport, client_cfg).await.unwrap();
 
     (client, server.await.unwrap())

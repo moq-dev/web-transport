@@ -9,8 +9,8 @@ async fn pair(version: Version) -> (Session, Session) {
     config.max_streams_bidi = 1;
     config.max_streams_uni = 1;
     let (a, b) = tokio::io::duplex(64 * 1024);
-    let a = Stream::new(a, version, config.max_record_size);
-    let b = Stream::new(b, version, config.max_record_size);
+    let a = Stream::new(a, version, config.max_record_size).unwrap();
+    let b = Stream::new(b, version, config.max_record_size).unwrap();
     let (a, b) = tokio::join!(
         Session::connect(a, config.clone()),
         Session::accept(b, config)
@@ -78,9 +78,17 @@ async fn occupancy_and_credit_are_distinct_from_handles_and_cumulative_limits() 
     }
 }
 
+#[cfg(feature = "ws")]
 #[tokio::test(start_paused = true)]
 async fn legacy_format_does_not_invent_stream_credit() {
-    let (client, server) = pair(Version::WebTransport).await;
+    use qmux::ws::{tokio_tungstenite, Upgraded};
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    let (client, server) = tokio::join!(
+        tokio_tungstenite::client_async("ws://localhost/", a),
+        tokio_tungstenite::accept_async(b),
+    );
+    let client = Upgraded::new(client.unwrap().0).connect();
+    let server = Upgraded::new(server.unwrap()).accept();
     assert!(client.stats().streams().is_none());
     assert!(web_transport_trait::StatsUnavailable.streams().is_none());
     client.close(0, "done");

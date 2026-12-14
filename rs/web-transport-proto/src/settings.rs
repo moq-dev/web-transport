@@ -44,6 +44,8 @@ impl Debug for Setting {
                 write!(f, "WEBTRANSPORT_MAX_SESSIONS_DEPRECATED")
             }
             Setting::WEBTRANSPORT_MAX_SESSIONS => write!(f, "WEBTRANSPORT_MAX_SESSIONS"),
+            Setting::WT_ENABLED => write!(f, "WT_ENABLED"),
+            Setting::WT_MAX_SESSIONS => write!(f, "WT_MAX_SESSIONS"),
             x if x.is_grease() => write!(f, "GREASE SETTING [{:x?}]", x.0.into_inner()),
             x => write!(f, "UNKNOWN_SETTING [{:x?}]", x.0.into_inner()),
         }
@@ -73,8 +75,10 @@ settings! {
     WEBTRANSPORT_ENABLE_DEPRECATED = 0x2b603742,
     WEBTRANSPORT_MAX_SESSIONS_DEPRECATED = 0x2b603743,
 
-    // New way to enable WebTransport
+    // Legacy session limits
     WEBTRANSPORT_MAX_SESSIONS = 0xc671706a,
+    WT_MAX_SESSIONS = 0x14e9cd29, // draft 14 (Safari)
+    WT_ENABLED = 0x2c7cf000, // drafts 15 and 16
 }
 
 #[derive(Error, Debug, Clone)]
@@ -95,8 +99,12 @@ pub enum SettingsError {
     #[error("frame too large")]
     FrameTooLarge,
 
-    #[error("io error: {0}")]
-    Io(Arc<std::io::Error>),
+    /// SETTINGS_WT_ENABLED was neither zero nor one.
+    #[error("invalid SETTINGS_WT_ENABLED: {0}")]
+    InvalidWtEnabled(u64),
+
+    #[error("io error")]
+    Io(#[source] Arc<std::io::Error>),
 }
 
 impl From<std::io::Error> for SettingsError {
@@ -116,7 +124,7 @@ impl Settings {
             return Err(SettingsError::UnexpectedStreamType(typ));
         }
 
-        let (typ, mut data) =
+        let (typ, data) =
             Frame::read_bounded(buf, MAX_FRAME_SIZE, MAX_FRAME_SIZE).map_err(|err| match err {
                 crate::frame::FrameReadError::UnexpectedEnd => SettingsError::UnexpectedEnd,
                 crate::frame::FrameReadError::TooLarge(_) => SettingsError::FrameTooLarge,
@@ -125,12 +133,18 @@ impl Settings {
             return Err(SettingsError::UnexpectedFrame(typ));
         }
 
+        Self::decode_payload(data)
+    }
+
+    fn decode_payload(mut data: impl Buf) -> Result<Self, SettingsError> {
         let mut settings = Settings::default();
         while data.has_remaining() {
             // These return a different error because retrying won't help.
             let id = Setting::decode(&mut data).map_err(|_| SettingsError::InvalidSize)?;
             let value = VarInt::decode(&mut data).map_err(|_| SettingsError::InvalidSize)?;
-            // Only add if it is not grease
+            if id == Setting::WT_ENABLED && value.into_inner() > 1 {
+                return Err(SettingsError::InvalidWtEnabled(value.into_inner()));
+            }
             if !id.is_grease() {
                 settings.0.insert(id, value);
             }
@@ -186,17 +200,7 @@ impl Settings {
                 return Err(SettingsError::UnexpectedFrame(frame_typ));
             }
 
-            let mut data = buf.as_slice();
-            let mut settings = Settings::default();
-            while data.has_remaining() {
-                let id = Setting::decode(&mut data).map_err(|_| SettingsError::InvalidSize)?;
-                let value = VarInt::decode(&mut data).map_err(|_| SettingsError::InvalidSize)?;
-                if !id.is_grease() {
-                    settings.0.insert(id, value);
-                }
-            }
-
-            return Ok(settings);
+            return Self::decode_payload(buf.as_slice());
         }
     }
 
@@ -247,9 +251,18 @@ impl Settings {
         self.insert(Setting::ENABLE_DATAGRAM_DEPRECATED, VarInt::from_u32(1));
         self.insert(Setting::WEBTRANSPORT_MAX_SESSIONS, max);
 
-        // TODO remove when 07 is in the wild
+        self.insert(Setting::WT_MAX_SESSIONS, max);
+        self.insert(
+            Setting::WT_ENABLED,
+            VarInt::from_u32(u32::from(max_sessions != 0)),
+        );
+
         self.insert(Setting::WEBTRANSPORT_MAX_SESSIONS_DEPRECATED, max);
         self.insert(Setting::WEBTRANSPORT_ENABLE_DEPRECATED, VarInt::from_u32(1));
+    }
+
+    pub(crate) fn wt_enabled(&self) -> bool {
+        self.get(&Setting::WT_ENABLED) == Some(&VarInt::from_u32(1))
     }
 
     // Returns the maximum number of sessions supported.
@@ -274,11 +287,15 @@ impl Settings {
             return 0;
         }
 
-        // The deprecated (before draft-07) way of enabling WebTransport was to send two parameters.
-        // Both would send ENABLE=1 and the server would send MAX_SESSIONS=N to limit the sessions.
-        // Now both just send MAX_SESSIONS, and a non-zero value means WebTransport is enabled.
-
-        if let Some(max) = self.get(&Setting::WEBTRANSPORT_MAX_SESSIONS) {
+        // Draft 15 replaces the session limit with a boolean. Preserve larger
+        // explicit limits for callers that also negotiate a legacy draft.
+        let limit = self
+            .get(&Setting::WT_MAX_SESSIONS)
+            .or_else(|| self.get(&Setting::WEBTRANSPORT_MAX_SESSIONS));
+        if self.wt_enabled() {
+            return limit.map_or(1, |max| max.into_inner().max(1));
+        }
+        if let Some(max) = limit {
             return max.into_inner();
         }
 

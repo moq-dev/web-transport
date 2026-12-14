@@ -235,9 +235,10 @@ impl Session {
             }
             Err(cause) => {
                 let err = conn.close_reason().map(Into::into).unwrap_or_else(|| {
-                    SessionError::WebTransportError(WebTransportError::CapsuleError(
-                        cause.to_string(),
-                    ))
+                    SessionError::WebTransportError(WebTransportError::CapsuleError(format!(
+                        "{:#}",
+                        anyhow::Error::new(cause)
+                    )))
                 });
                 if error.set(err).is_err() {
                     return;
@@ -284,7 +285,7 @@ impl Session {
         let settings = Settings::connect(&conn).await?;
 
         // Send the HTTP/3 CONNECT request.
-        let connect = Connected::open(&conn, request).await?;
+        let connect = Connected::open(&conn, request.with_peer_settings(&settings.peer)).await?;
 
         // Return the resulting session with a reference to the control/connect streams.
         // If either stream is closed, then the session will be closed, so we need to keep them around.

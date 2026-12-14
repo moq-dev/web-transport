@@ -115,7 +115,7 @@ mod stream_transport {
     /// use qmux::{Config, Session, Version};
     ///
     /// let config = Config::new(Version::QMux01);
-    /// let transport = Stream::new(stream, config.version, config.max_record_size);
+    /// let transport = Stream::new(stream, config.version, config.max_record_size)?;
     /// let session = Session::connect(transport, config).await?;
     /// # let _ = session; Ok(())
     /// # }
@@ -143,10 +143,14 @@ mod stream_transport {
     impl<T: AsyncRead + AsyncWrite + Send + 'static> Stream<T> {
         /// Wrap a byte stream speaking QMux `version`.
         ///
-        /// `our_max_record_size` bounds incoming draft-01 records (use
+        /// `our_max_record_size` bounds incoming draft-01 and later records (use
         /// [`Config::max_record_size`](crate::Config::max_record_size)); it is
-        /// ignored for draft-00 and the legacy `webtransport` wire format.
-        pub fn new(stream: T, version: Version, our_max_record_size: u64) -> Self {
+        /// ignored for draft-00. Legacy WebTransport requires message boundaries
+        /// and returns [`Error::InvalidProtocol`] on byte streams.
+        pub fn new(stream: T, version: Version, our_max_record_size: u64) -> Result<Self, Error> {
+            if !version.is_qmux() {
+                return Err(Error::InvalidProtocol(version.alpn().into()));
+            }
             let (read, write) = tokio::io::split(stream);
             let (tx, rx) = mpsc::channel(RECV_CHANNEL_CAPACITY);
             let reader_task = tokio::spawn(reader_loop(
@@ -155,14 +159,14 @@ mod stream_transport {
                 our_max_record_size as usize,
                 tx,
             ));
-            Self {
+            Ok(Self {
                 writer: StreamWriter {
                     writer: BufWriter::new(write),
                     version,
                 },
                 reader: StreamReader { rx, reader_task },
                 socket_stats: None,
-            }
+            })
         }
 
         /// Report statistics for the connection underneath this stream.
@@ -247,11 +251,10 @@ mod stream_transport {
         tx: mpsc::Sender<Result<Bytes, Error>>,
     ) {
         loop {
-            let result = match version {
-                Version::QMux01 | Version::QMux02 => {
-                    recv_record(&mut reader, our_max_record_size).await
-                }
-                Version::QMux00 | Version::WebTransport => recv_qmux00_frame(&mut reader).await,
+            let result = if version.uses_records() {
+                recv_record(&mut reader, our_max_record_size).await
+            } else {
+                recv_qmux00_frame(&mut reader).await
             };
             let stop = result.is_err();
             if tx.send(result).await.is_err() {
@@ -444,7 +447,9 @@ mod stream_transport {
         #[tokio::test]
         async fn recv_is_cancel_safe_across_partial_writes() {
             let (client, mut server) = tokio::io::duplex(64 * 1024);
-            let (_writer, mut transport) = Stream::new(client, Version::QMux00, 16 * 1024).split();
+            let (_writer, mut transport) = Stream::new(client, Version::QMux00, 16 * 1024)
+                .unwrap()
+                .split();
 
             // STREAM frame, type 0x0a (len bit set), id=4, length=5, payload="hello".
             let mut frame = Vec::new();
@@ -472,7 +477,9 @@ mod stream_transport {
         #[tokio::test]
         async fn recv_qmux01_record_is_cancel_safe() {
             let (client, mut server) = tokio::io::duplex(64 * 1024);
-            let (_writer, mut transport) = Stream::new(client, Version::QMux01, 16 * 1024).split();
+            let (_writer, mut transport) = Stream::new(client, Version::QMux01, 16 * 1024)
+                .unwrap()
+                .split();
 
             // 1-byte varint length (0x08) followed by 8 bytes of payload.
             let mut record = vec![0x08];
@@ -500,7 +507,9 @@ mod stream_transport {
         #[tokio::test]
         async fn recv_returns_consecutive_frames_in_order() {
             let (client, mut server) = tokio::io::duplex(64 * 1024);
-            let (_writer, mut transport) = Stream::new(client, Version::QMux00, 16 * 1024).split();
+            let (_writer, mut transport) = Stream::new(client, Version::QMux00, 16 * 1024)
+                .unwrap()
+                .split();
 
             // Two STREAM frames (type 0x0a) for stream ids 4 and 8.
             let frame_a: Vec<u8> = [0x0a, 0x04, 0x05].into_iter().chain(*b"hello").collect();
@@ -522,7 +531,9 @@ mod stream_transport {
         #[tokio::test]
         async fn recv_propagates_parse_error_then_closes() {
             let (client, mut server) = tokio::io::duplex(64 * 1024);
-            let (_writer, mut transport) = Stream::new(client, Version::QMux00, 16 * 1024).split();
+            let (_writer, mut transport) = Stream::new(client, Version::QMux00, 16 * 1024)
+                .unwrap()
+                .split();
 
             // Frame type 0x02 isn't a recognized QMux00 frame type.
             server.write_all(&[0x02]).await.unwrap();
@@ -542,7 +553,7 @@ mod stream_transport {
         #[tokio::test]
         async fn recv_record_exceeding_max_returns_frame_too_large() {
             let (client, mut server) = tokio::io::duplex(64 * 1024);
-            let (_writer, mut transport) = Stream::new(client, Version::QMux01, 4).split();
+            let (_writer, mut transport) = Stream::new(client, Version::QMux01, 4).unwrap().split();
 
             // 1-byte varint length = 5, which exceeds the configured max of 4.
             server.write_all(&[0x05]).await.unwrap();
@@ -577,7 +588,7 @@ mod stream_transport {
             assert_eq!(over_limit.len(), MAX_FRAME_SIZE + 1);
 
             let (client, mut server) = tokio::io::duplex(64 * 1024);
-            let (_writer, mut transport) = Stream::new(client, Version::QMux00, 0).split();
+            let (_writer, mut transport) = Stream::new(client, Version::QMux00, 0).unwrap().split();
 
             server.write_all(&at_limit).await.unwrap();
             server.flush().await.unwrap();
@@ -594,7 +605,7 @@ mod stream_transport {
 #[cfg(any(feature = "tcp", all(unix, feature = "uds")))]
 pub use stream_transport::{Stream, StreamReader, StreamWriter};
 
-// Shared plumbing for the byte-stream transports (TCP, Unix sockets).
+// Shared plumbing for the byte-stream transports (TCP, TLS, Unix sockets).
 #[cfg(any(feature = "tcp", all(unix, feature = "uds")))]
 mod stream_session {
     use tokio::io::{AsyncRead, AsyncWrite};
@@ -604,7 +615,7 @@ mod stream_session {
     use crate::{Config, Error, Protocol, Session};
 
     /// Wrap a byte stream in a [`Stream`] and start a session, validating any
-    /// advertised protocol names first. Used by the `tcp`/`uds` builders.
+    /// advertised protocol names first.
     pub(crate) async fn build<T: AsyncRead + AsyncWrite + Send + 'static>(
         stream: T,
         config: Config,
@@ -616,7 +627,7 @@ mod stream_session {
                 validate_protocol(protocol)?;
             }
         }
-        let mut transport = Stream::new(stream, config.version, config.max_record_size);
+        let mut transport = Stream::new(stream, config.version, config.max_record_size)?;
         if let Some(stats) = socket_stats {
             transport = transport.with_socket_stats(stats);
         }

@@ -157,7 +157,7 @@ async fn qmux01_tcp_stream_round_trip() {
 }
 
 /// Two idle QMux01 peers keep each other alive with no application traffic: the
-/// timer task emits a QX_PING every idle/3, the peer answers, and each response
+/// timer probes a quiet peer with QX_PING, and each response
 /// resets the other's idle deadline. So the connection survives well past the idle
 /// window instead of self-closing — and the timer keeps pinging regardless of where
 /// the reader/writer happen to be parked.
@@ -171,8 +171,8 @@ async fn qmux01_ping_keeps_idle_session_alive() {
     let mut config = Config::new(Version::QMux01);
     config.max_idle_timeout = 150;
 
-    let ta = Stream::new(a, config.version, config.max_record_size);
-    let tb = Stream::new(b, config.version, config.max_record_size);
+    let ta = Stream::new(a, config.version, config.max_record_size).unwrap();
+    let tb = Stream::new(b, config.version, config.max_record_size).unwrap();
     let (client, server) = tokio::join!(
         Session::connect(ta, config.clone()),
         Session::accept(tb, config),
@@ -213,7 +213,7 @@ async fn qmux01_ping_keeps_idle_session_alive() {
 /// This is what a vanished host or a dropped network looks like on a stream
 /// transport (Unix socket, TCP, WebSocket): no close, no EOF, just nothing ever
 /// arriving again while the socket happily accepts everything we send. Our own
-/// keep-alive pings advance the send clock every idle/3, so counting every send as
+/// keep-alive pings advance the send clock, so counting every send as
 /// activity left the deadline permanently in the future and the session lived until
 /// the process died. Only a *received* frame proves the peer is still there.
 #[tokio::test(start_paused = true)]
@@ -260,8 +260,8 @@ async fn qmux01_silent_peer_is_idle_closed() {
 
     let mut config = Config::new(Version::QMux01);
     config.max_idle_timeout = 150;
-    let ta = Stream::new(client_io, config.version, config.max_record_size);
-    let tb = Stream::new(server_io, config.version, config.max_record_size);
+    let ta = Stream::new(client_io, config.version, config.max_record_size).unwrap();
+    let tb = Stream::new(server_io, config.version, config.max_record_size).unwrap();
     let (client, server) = tokio::join!(
         Session::connect(ta, config.clone()),
         Session::accept(tb, config),

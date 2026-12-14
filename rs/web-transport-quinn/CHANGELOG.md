@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Contextual errors now display only their own message. Follow `Error::source()`
+  to include the cause once in a full report.
 - [**breaking**] `SendStream::stopped()` now returns `StoppedError` on failure and
   `RecvStream::received_reset()` returns `ResetError`. Match `SessionError(err)` for
   session failures and `InvalidCode(raw)` for invalid peer codes. The receive
