@@ -208,3 +208,37 @@ mod uds {
         let _ = std::fs::remove_file(&path);
     }
 }
+
+#[cfg(feature = "tcp")]
+#[tokio::test]
+async fn tcp_rejects_legacy_framing() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = qmux::tcp::Config::new(Version::WebTransport);
+    let (client, server) = tokio::join!(
+        config.clone().connect(listener.local_addr().unwrap()),
+        async { config.accept(listener.accept().await.unwrap().0).await },
+    );
+    for result in [client, server] {
+        assert!(
+            matches!(result, Err(qmux::Error::InvalidProtocol(name)) if name == "webtransport")
+        );
+    }
+}
+
+#[cfg(all(unix, feature = "uds"))]
+#[tokio::test]
+async fn uds_rejects_legacy_framing() {
+    let (socket, _peer) = tokio::net::UnixStream::pair().unwrap();
+    let result = qmux::uds::Config::new(Version::WebTransport)
+        .accept(socket)
+        .await;
+    assert!(matches!(result, Err(qmux::Error::InvalidProtocol(name)) if name == "webtransport"));
+}
+
+#[cfg(any(feature = "tcp", all(unix, feature = "uds")))]
+#[test]
+fn byte_stream_rejects_legacy_before_spawning_reader() {
+    let (stream, _peer) = tokio::io::duplex(1024);
+    let result = qmux::transport::Stream::new(stream, Version::WebTransport, 0);
+    assert!(matches!(result, Err(qmux::Error::InvalidProtocol(name)) if name == "webtransport"));
+}

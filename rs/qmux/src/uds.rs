@@ -30,6 +30,7 @@ pub struct Config {
 
 impl Config {
     /// Start building a Unix-socket session speaking QMux `version`.
+    /// Connecting or accepting with [`Version::WebTransport`] returns [`Error::InvalidProtocol`].
     pub fn new(version: Version) -> Self {
         Self {
             inner: crate::Config::new(version),

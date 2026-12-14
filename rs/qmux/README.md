@@ -50,6 +50,12 @@ async fn connect(addr: std::net::SocketAddr) -> Result<Session, Error> {
 }
 ```
 
+TCP, TLS, Unix sockets and `transport::Stream::new` require a QMux draft.
+Only WebSocket preserves the message boundaries that legacy `webtransport` needs.
+Configure TLS servers with a bare draft ALPN such as `qmux-02` or a prefixed
+application protocol such as `qmux-02.moq-lite-04`. Without a negotiated ALPN,
+both endpoints return `Error::InvalidProtocol("<none>")`.
+
 Every entry point takes a `Config` for flow control and timeouts:
 `session_config` on `tcp::Config` and `uds::Config`, `with_session_config` on
 the rest. The wire-format version and application protocol still come from the

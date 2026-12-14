@@ -3,7 +3,7 @@
 //! Provides QUIC-style multiplexed streams over TCP, Unix domain sockets, TLS,
 //! and WebSocket.
 //! Speaks draft-02 by default, negotiating down to draft-01 or draft-00, with
-//! backwards compatibility for the legacy `webtransport` wire format.
+//! backwards compatibility for the legacy `webtransport` wire format on WebSocket.
 //!
 //! # Layout
 //!
@@ -79,7 +79,7 @@ pub use stream::{StreamDir, StreamId};
 
 /// All supported ALPN identifiers, in preference order.
 ///
-/// Use this when configuring TLS to advertise QMux support.
+/// The legacy `webtransport` identifier is for WebSocket only. Omit it on TLS.
 /// For version-specific ALPNs, use [`Version::alpn()`].
 pub const ALPNS: &[&str] = &["qmux-02", "qmux-01", "qmux-00", "webtransport"];
 

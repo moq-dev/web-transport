@@ -194,7 +194,7 @@ impl SendState {
                 Ok(n) => n,
                 // Out of connection-level capacity, so retry once writable again.
                 // The same error also covers a collected stream, which the
-                // `stream_writable` registration below reports as gone.
+                // capacity check below reports as gone.
                 Err(quiche::Error::Done) => 0,
                 Err(e) => return self.closed_by(e),
             };
@@ -210,11 +210,6 @@ impl SendState {
 
                 let remaining = chunk.split_off(n);
                 self.queued.push_front(remaining);
-
-                // Register a `stream_writable_next` callback when at least one byte is ready to send.
-                if let Err(e) = qconn.stream_writable(self.id.into(), 1) {
-                    return self.closed_by(e);
-                }
 
                 break;
             }
@@ -234,6 +229,15 @@ impl SendState {
             Ok(capacity) => capacity,
             Err(e) => return self.closed_by(e),
         };
+
+        // A writable callback can drain the queue before its application
+        // notification runs. If another stream spent the connection credit
+        // in between, even an empty flush must rearm the next writable edge.
+        if self.capacity == 0 {
+            if let Err(e) = qconn.stream_writable(self.id.into(), 1) {
+                return self.closed_by(e);
+            }
+        }
 
         // A flush waiter can make progress as soon as the internal queue has
         // drained, even if there is no capacity available for another write.

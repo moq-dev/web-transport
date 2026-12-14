@@ -109,6 +109,8 @@ export declare class NapiSession {
 	recvDatagram(): Promise<Buffer>;
 	/** Get the maximum datagram size. */
 	maxDatagramSize(): number;
+	/** The connection's statistics, which stay readable after it closes. */
+	stats(): NapiStats;
 	/** Close the session with a code and reason. */
 	close(code: number, reason: string): void;
 	/** Wait for normal closure with its application details, or reject on a connection failure. */
@@ -170,6 +172,23 @@ export interface NapiServerOptions {
 	 * idle connection open when shorter than the idle timeout. Omitted or 0 sends none.
 	 */
 	keepAliveInterval?: number;
+}
+
+/**
+ * QUIC connection statistics, holding the members of W3C `WebTransportConnectionStats` this backend
+ * measures with the spec's meaning.
+ */
+export interface NapiStats {
+	/** QUIC packets sent, including retransmissions. */
+	packetsSent: number;
+	/** QUIC packets declared lost, including lost path MTU probes. */
+	packetsLost: number;
+	/** Smoothed round-trip time in milliseconds. */
+	smoothedRtt: number;
+	/** Minimum observed round-trip time in milliseconds. */
+	minRtt: number;
+	/** Estimated send rate in bits per second, omitted before the congestion controller has one. */
+	estimatedSendRate?: number;
 }
 
 /** A stream failure carrying the fields of W3C `WebTransportError`. */
