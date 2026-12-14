@@ -15,12 +15,12 @@ async fn pair(client_cfg: Config, server_cfg: Config) -> (Session, Session) {
 
     let server = tokio::spawn(async move {
         let (sock, _) = listener.accept().await.unwrap();
-        let transport = Stream::new(sock, server_cfg.version, server_cfg.max_record_size);
+        let transport = Stream::new(sock, server_cfg.version, server_cfg.max_record_size).unwrap();
         Session::accept(transport, server_cfg).await.unwrap()
     });
 
     let sock = TcpStream::connect(addr).await.unwrap();
-    let transport = Stream::new(sock, client_cfg.version, client_cfg.max_record_size);
+    let transport = Stream::new(sock, client_cfg.version, client_cfg.max_record_size).unwrap();
     let client = Session::connect(transport, client_cfg).await.unwrap();
 
     (client, server.await.unwrap())

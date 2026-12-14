@@ -2,12 +2,14 @@
 #![cfg(all(unix, feature = "tcp"))]
 
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use qmux::transport::{Reader, Stream, Transport, Writer};
 use qmux::{Config, Session, SharedSocketStats, SocketStats, TcpStats, Version};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, Notify};
 use web_transport_trait::{SendStream as _, Session as _, Stats as _};
@@ -74,12 +76,14 @@ async fn tcp_close_releases_stats_with_retained_clones() {
     config.rtt_interval = Duration::ZERO;
     let (client, server) = tokio::join!(
         Session::connect(
-            qmux::transport::Stream::new(client, config.version, config.max_record_size)
+            Stream::new(client, config.version, config.max_record_size)
+                .unwrap()
                 .with_socket_stats(client_stats),
             config.clone(),
         ),
         Session::accept(
-            qmux::transport::Stream::new(server, config.version, config.max_record_size)
+            Stream::new(server, config.version, config.max_record_size)
+                .unwrap()
                 .with_socket_stats(server_stats),
             config.clone(),
         ),
@@ -97,21 +101,34 @@ async fn tcp_close_releases_stats_with_retained_clones() {
     assert!(server.stats().streams().is_some());
 }
 
+// Echo the opening transport parameters so the peer can then exercise raw
+// socket teardown without a QMux session sending a graceful close.
+async fn handshake<T: AsyncRead + AsyncWrite + Send + 'static>(
+    socket: T,
+    stats: SharedSocketStats,
+    peer: TcpStream,
+) -> (Session, impl Writer, impl Reader) {
+    let config = Config::new(Version::QMux00);
+    let stream = Stream::new(socket, config.version, config.max_record_size)
+        .unwrap()
+        .with_socket_stats(stats);
+    let (mut writer, mut reader) = Stream::new(peer, config.version, config.max_record_size)
+        .unwrap()
+        .split();
+    let (client, ()) = tokio::join!(Session::connect(stream, config), async {
+        writer.send(reader.recv().await.unwrap()).await.unwrap();
+    });
+    (client.unwrap(), writer, reader)
+}
+
 #[tokio::test]
 async fn tcp_peer_eof_releases_stats_with_retained_clone() {
-    let (client, mut peer) = sockets().await;
+    let (client, peer) = sockets().await;
     let (stats, done) = tracked(&client);
-    let config = Config::new(Version::WebTransport);
-    let client = Session::connect(
-        qmux::transport::Stream::new(client, config.version, config.max_record_size)
-            .with_socket_stats(stats),
-        config,
-    )
-    .await
-    .unwrap();
+    let (client, mut peer, _reader) = handshake(client, stats, peer).await;
     let retained = client.clone();
     drop(client);
-    peer.shutdown().await.unwrap();
+    peer.close().await.unwrap();
     released(done, &retained).await;
     assert!(matches!(retained.closed().await, qmux::Error::Io(err)
         if err.kind() == std::io::ErrorKind::UnexpectedEof));
@@ -122,6 +139,7 @@ async fn tcp_peer_eof_releases_stats_with_retained_clone() {
 struct GatedSocket {
     socket: TcpStream,
     entered: Arc<Notify>,
+    blocked: Arc<AtomicBool>,
 }
 
 impl AsyncRead for GatedSocket {
@@ -136,10 +154,13 @@ impl AsyncRead for GatedSocket {
 
 impl AsyncWrite for GatedSocket {
     fn poll_write(
-        self: Pin<&mut Self>,
-        _cx: &mut Context<'_>,
-        _buf: &[u8],
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
+        if !self.blocked.load(Ordering::Acquire) {
+            return Pin::new(&mut self.socket).poll_write(cx, buf);
+        }
         self.entered.notify_one();
         Poll::Pending
     }
@@ -155,24 +176,17 @@ impl AsyncWrite for GatedSocket {
 
 #[tokio::test]
 async fn tcp_blocked_writer_releases_stats_and_delivers_eof() {
-    let (socket, mut peer) = sockets().await;
+    let (socket, peer) = sockets().await;
     let (stats, done) = tracked(&socket);
     let entered = Arc::new(Notify::new());
-    let config = Config::new(Version::WebTransport);
-    let client = Session::connect(
-        qmux::transport::Stream::new(
-            GatedSocket {
-                socket,
-                entered: entered.clone(),
-            },
-            config.version,
-            config.max_record_size,
-        )
-        .with_socket_stats(stats),
-        config,
-    )
-    .await
-    .unwrap();
+    let blocked = Arc::new(AtomicBool::new(false));
+    let socket = GatedSocket {
+        socket,
+        entered: entered.clone(),
+        blocked: blocked.clone(),
+    };
+    let (client, _writer, mut peer) = handshake(socket, stats, peer).await;
+    blocked.store(true, Ordering::Release);
     let mut send = client.open_uni().await.unwrap();
     send.write(b"blocked").await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), entered.notified())
@@ -182,11 +196,11 @@ async fn tcp_blocked_writer_releases_stats_and_delivers_eof() {
     client.close(0, "done");
     drop(client);
     released(done, &retained).await;
-    let mut bytes = Vec::new();
-    tokio::time::timeout(Duration::from_secs(2), peer.read_to_end(&mut bytes))
+    let err = tokio::time::timeout(Duration::from_secs(2), peer.recv())
         .await
         .expect("peer never observed EOF while Session was retained")
-        .unwrap();
+        .unwrap_err();
+    assert!(matches!(err, qmux::Error::Io(err) if err.kind() == std::io::ErrorKind::UnexpectedEof));
 }
 
 #[cfg(feature = "ws")]

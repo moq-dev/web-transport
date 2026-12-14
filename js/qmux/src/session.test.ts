@@ -823,6 +823,31 @@ describe("Session integration (scripted peer)", () => {
 		expect(await session.closed).toEqual({ closeCode: 42, reason: "bye" });
 	});
 
+	test("reliability and getStats wait for ready, survive a graceful close, and reject on failure", async () => {
+		const { session } = connect();
+		expect(session.reliability).toBe("pending");
+		const early = session.getStats();
+		await session.ready;
+		expect(session.reliability).toBe("reliable-only");
+		expect(await early).toEqual({ datagrams: {} });
+		session.close();
+		await session.closed;
+		expect(await session.getStats()).toEqual({ datagrams: {} });
+
+		const failed = connect();
+		await failed.session.ready;
+		failed.peer.close({ closeCode: 1000, reason: "" });
+		await expectSessionFailure(failed.session);
+		for (const cancel of [false, true]) {
+			// A session closed while connecting has failed too.
+			const session = cancel ? connect().session : failed.session;
+			if (cancel) session.close();
+			const err = await settleTo(session.getStats());
+			expect(err).toBeInstanceOf(DOMException);
+			expect((err as DOMException).name).toBe("InvalidStateError");
+		}
+	});
+
 	// The WebTransport contract: `closed` fulfills only on a graceful end, and rejects
 	// with a WebTransportError (source "session") on an abnormal one. Without that
 	// split a consumer cannot tell a dropped session from a clean shutdown — the close

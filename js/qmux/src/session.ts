@@ -531,6 +531,37 @@ class RecvOpen {
 	}
 }
 
+/** Whether a session can deliver data unreliably, declared locally because TypeScript 7.0's DOM lib omits it. */
+export type ReliabilityMode = "pending" | "reliable-only" | "supports-unreliable";
+
+/** W3C `WebTransportDatagramStats`, declared locally because TypeScript 7.0's DOM lib omits it. */
+export interface DatagramStats {
+	droppedIncoming?: number;
+	expiredIncoming?: number;
+	expiredOutgoing?: number;
+	lostOutgoing?: number;
+}
+
+/** W3C `WebTransportConnectionStats`, declared locally because TypeScript 7.0's DOM lib omits it. */
+export interface ConnectionStats {
+	bytesSent?: number;
+	packetsSent?: number;
+	bytesLost?: number;
+	packetsLost?: number;
+	bytesReceived?: number;
+	packetsReceived?: number;
+	/** Milliseconds. */
+	smoothedRtt?: number;
+	/** Milliseconds. */
+	rttVariation?: number;
+	/** Milliseconds. */
+	minRtt?: number;
+	datagrams: DatagramStats;
+	/** Bits per second. */
+	estimatedSendRate?: number | null;
+	atSendCapacity?: boolean;
+}
+
 export default class Session implements WebTransport {
 	// The transport: a native `WebSocketStream` when the platform has one (real
 	// backpressure), otherwise the `@moq/web-socket-stream` ponyfill over a plain
@@ -547,6 +578,8 @@ export default class Session implements WebTransport {
 	#protocolOverride?: string;
 	#closed?: Error;
 	#closeReason?: Error;
+	#opened = false;
+	#failed = false;
 
 	#sendStreams = new Map<bigint, SendStream>();
 	#recvStreams = new Map<bigint, RecvStream>();
@@ -831,6 +864,7 @@ export default class Session implements WebTransport {
 			this.#sendTransportParameters();
 		}
 
+		this.#opened = true;
 		this.#readyResolve();
 	}
 
@@ -1868,6 +1902,8 @@ export default class Session implements WebTransport {
 	#close(code: number, reason: string) {
 		if (this.#closed) return;
 		this.#closed = this.#closeReason ?? new Error(`Connection closed: ${code} ${reason}`);
+		// The spec fails a session closed while connecting.
+		this.#failed = !this.#opened;
 
 		// Rejecting `ready` is a no-op once it has resolved (i.e. after a
 		// successful open).
@@ -1891,6 +1927,7 @@ export default class Session implements WebTransport {
 			this.#closeReason ??= cause instanceof Error ? cause : new Error(String(cause));
 		}
 		this.#closed = this.#closeReason ?? new Error(`Connection closed: ${code} ${reason}`);
+		this.#failed = true;
 
 		this.#readyReject(this.#closed);
 		this.#closedReject(new SessionError(this.#closed.message, { cause: this.#closed }));
@@ -1951,7 +1988,19 @@ export default class Session implements WebTransport {
 		this.#wss?.setHighWaterMark?.(this.#sendBufferSize);
 	}
 
-	get congestionControl(): string {
+	get congestionControl(): WebTransportCongestionControl {
 		return "default";
+	}
+
+	/** `"pending"` until ready, then `"reliable-only"`: TCP and WebSocket deliver even DATAGRAM frames reliably. */
+	get reliability(): ReliabilityMode {
+		return this.#opened ? "reliable-only" : "pending";
+	}
+
+	/** Waits while connecting. QMux measures no transport counters, so only the required `datagrams` is present. */
+	async getStats(): Promise<ConnectionStats> {
+		await this.ready.catch(() => {});
+		if (this.#failed) throw new DOMException("session failed", "InvalidStateError");
+		return { datagrams: {} };
 	}
 }
