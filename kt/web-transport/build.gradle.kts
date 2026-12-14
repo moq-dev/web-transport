@@ -23,7 +23,7 @@
 // Publishing uses com.vanniktech.maven.publish, which handles the Sonatype
 // Central Portal upload protocol + GPG signing in a single Gradle task.
 // CI runs `:web-transport:publishAndReleaseToMavenCentral`. Credentials are picked
-// up from env vars set by release-kt.yml:
+// up from env vars set by release-ffi.yml:
 //   ORG_GRADLE_PROJECT_mavenCentralUsername
 //   ORG_GRADLE_PROJECT_mavenCentralPassword
 //   ORG_GRADLE_PROJECT_signingInMemoryKey
@@ -171,7 +171,7 @@ mavenPublishing {
     // string and the env var ends up as "" — a bare null-check would call
     // signAllPublications() against an empty key and fail with "Could not
     // read PGP secret key". isNullOrBlank() catches both cases. The
-    // release-kt workflow always sets a real ORG_GRADLE_PROJECT_signingInMemoryKey
+    // release-ffi workflow always sets a real ORG_GRADLE_PROJECT_signingInMemoryKey
     // before publishAndReleaseToMavenCentral, so real releases sign as expected.
     if (!System.getenv("ORG_GRADLE_PROJECT_signingInMemoryKey").isNullOrBlank()) {
         signAllPublications()
