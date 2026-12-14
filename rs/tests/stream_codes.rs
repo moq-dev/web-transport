@@ -1,6 +1,6 @@
 // All three Quinn-family backends expose the native connection via Deref.
 use crate::{ReadError, ResetError, Session, StoppedError, WriteError};
-use web_transport_trait::{RecvStream as _, SendStream as _};
+use web_transport_trait::{Error as _, RecvStream as _, SendStream as _};
 
 pub(super) mod stream_code_cases;
 type Peer = <Session as std::ops::Deref>::Target;
@@ -69,8 +69,10 @@ async fn check_codes(session: &Session, peer: &Peer, cases: &[(u64, Option<u32>)
         // A second waiter must still observe the peer's stop and reset.
         let stopped = send.closed().await.unwrap_err();
         let reset = recv.closed().await.unwrap_err();
-        stream_code_cases::check_error(&stopped, expected);
-        stream_code_cases::check_error(&reset, expected);
+        assert_eq!(stopped.stream_error(), expected, "{stopped:?}");
+        assert_eq!(reset.stream_error(), expected, "{reset:?}");
+        assert_eq!(stopped.session_error(), None);
+        assert_eq!(reset.session_error(), None);
         if let Some(app) = expected {
             assert!(matches!(stopped, WriteError::Stopped(c) if c == app));
             assert!(matches!(reset, ReadError::Reset(c) if c == app));
