@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use crate::client::{Client, ClientConfig, CongestionControl};
+use crate::client::{Client, ClientConfig};
 use crate::error::WebTransportError;
 use crate::server::{Server, ServerConfig};
 
@@ -25,7 +25,7 @@ fn client_config_for(cert_hash: Vec<u8>) -> ClientConfig {
     ClientConfig {
         server_certificate_hashes: Some(vec![cert_hash]),
         no_cert_verification: false,
-        congestion_control: CongestionControl::Default,
+        congestion_control: None,
         max_idle_timeout_secs: Some(10.0),
         keep_alive_interval_secs: None,
     }
@@ -40,7 +40,7 @@ async fn echo_datagram() {
         certificate_chain: chain,
         private_key: key,
         bind: "127.0.0.1:0".to_string(),
-        congestion_control: CongestionControl::Default,
+        congestion_control: None,
         max_idle_timeout_secs: Some(10.0),
         keep_alive_interval_secs: None,
     })
@@ -82,7 +82,7 @@ fn client_rejects_incompatible_args() {
     let result = Client::new(ClientConfig {
         server_certificate_hashes: Some(vec![vec![0u8; 32]]),
         no_cert_verification: true,
-        congestion_control: CongestionControl::Default,
+        congestion_control: None,
         max_idle_timeout_secs: Some(10.0),
         keep_alive_interval_secs: None,
     });
@@ -101,7 +101,7 @@ async fn default_verification_rejects_untrusted_server() {
         certificate_chain: vec![cert.cert.der().to_vec()],
         private_key: cert.signing_key.serialize_der(),
         bind: "127.0.0.1:0".to_string(),
-        congestion_control: CongestionControl::Default,
+        congestion_control: None,
         max_idle_timeout_secs: Some(10.0),
         keep_alive_interval_secs: None,
     })
@@ -152,7 +152,7 @@ async fn cancelled_session_calls_release_the_final_owner() {
             certificate_chain: chain,
             private_key: key,
             bind: "127.0.0.1:0".to_string(),
-            congestion_control: CongestionControl::Default,
+            congestion_control: None,
             max_idle_timeout_secs: None,
             keep_alive_interval_secs: None,
         })
@@ -287,7 +287,7 @@ async fn dual_family_sessions(
             certificate_chain: chain.clone(),
             private_key: key.clone(),
             bind: bind.into(),
-            congestion_control: CongestionControl::Default,
+            congestion_control: None,
             max_idle_timeout_secs: Some(10.0),
             keep_alive_interval_secs: None,
         })
@@ -366,7 +366,7 @@ async fn stop_interrupts_a_read_in_flight() {
         certificate_chain: chain,
         private_key: key,
         bind: "127.0.0.1:0".to_string(),
-        congestion_control: CongestionControl::Default,
+        congestion_control: None,
         max_idle_timeout_secs: Some(10.0),
         keep_alive_interval_secs: None,
     })

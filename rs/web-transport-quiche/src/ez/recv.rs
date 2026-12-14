@@ -411,9 +411,9 @@ impl AsyncRead for RecvStream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<Result<(), io::Error>> {
-        let waiter = self.parked.hold(cx);
-        let res = self.poll_read_chunk(&waiter, buf.remaining());
-        self.parked.settle(&res);
+        let mut parked = std::mem::take(&mut self.parked);
+        let res = parked.poll(cx, |waiter| self.poll_read_chunk(waiter, buf.remaining()));
+        self.parked = parked;
 
         if let Some(chunk) = ready!(res).map_err(io::Error::other)? {
             buf.put_slice(&chunk);

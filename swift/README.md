@@ -27,11 +27,71 @@ targets: [
 
 Use `import WebTransport` to access the generated API, including `Client` and `Session`.
 
+## Echo client
+
+Call `try await echo(url: "https://localhost:4433/echo")` with a server that
+echoes a bidirectional stream after FIN and accepts a one-way stream and a datagram.
+
+```swift
+import Foundation
+import WebTransport
+
+func echo(url: String, config: ClientConfig = ClientConfig()) async throws {
+    let client = try Client(config: config)
+    do {
+        defer { try? client.close(code: 0, reason: "done") }
+        let session = try await client.connect(url: url)
+        do {
+            defer { session.close(code: 0, reason: "done") }
+            let data = Data("hello".utf8)
+            let stream = try await session.openBi()
+            try await stream.send.write(data: data)
+            try await stream.send.finish()
+            let reply = try await stream.recv.readToEnd(limit: 1024)
+            print(String(decoding: reply, as: UTF8.self))
+
+            let send = try await session.openUni()
+            try await send.write(data: data)
+            try await send.finish()
+            if UInt64(data.count) <= session.maxDatagramSize() {
+                try session.sendDatagram(data: data)
+            }
+        }
+        await session.waitClosed()
+    } catch let error as WebTransportError {
+        print("WebTransport failed: \(error)")
+        throw error
+    }
+    await client.waitClosed()
+}
+```
+
+Each `defer` initiates shutdown at the end of its scope, even on error. On
+success, wait for the session to finish closing before closing the client.
+Transport failures throw `WebTransportError`. Datagrams are unreliable.
+`maxDatagramSize()` reports the current byte limit, which can grow as the path
+MTU is discovered. Python caches the first value.
+
+Omit `congestionControl` or pass `nil` in `ClientConfig` or `ServerConfig` to
+use the transport default. An explicit choice such as `.throughput` overrides it.
+
 ## Certificate verification
 
 Without `serverCertificateHashes` or `noCertVerification`, clients verify servers with
 the operating system's trust store, on iOS and macOS through the Security framework,
 using [rustls-platform-verifier](https://github.com/rustls/rustls-platform-verifier).
+
+To pin a self-signed certificate instead, obtain the leaf certificate from
+a trusted source and pass its DER bytes to `pinned`. Use the returned config
+with `echo`. The pin is the raw SHA-256 digest, not a hex string.
+
+```swift
+import CryptoKit
+
+func pinned(_ leafDER: Data) -> ClientConfig {
+    ClientConfig(serverCertificateHashes: [Data(SHA256.hash(data: leafDER))])
+}
+```
 
 ## Session lifetime
 
@@ -60,8 +120,7 @@ the generated Swift API and the wrapper, links that run's dynamic library, and
 checks its loaded path at runtime. Tests open a loopback client/server session,
 exchange bidirectional and unidirectional streams and datagrams, check FIN/EOF
 and structured errors, and explicitly close sessions and endpoints. Test-only
-credentials are generated for each run; verification is disabled only for the
-loopback client.
+credentials are generated for each run; the loopback client pins the generated certificate.
 
 Staged packages and credentials are removed on success, failure or runtime
 cancellation after stopping the test process group. Test output remains in
