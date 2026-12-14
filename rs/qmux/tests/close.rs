@@ -80,3 +80,19 @@ async fn tcp_terminal_session_closes_unfinished_bidirectional_stream() {
         ));
     }
 }
+
+#[path = "../../web-transport-trait/tests/conformance/mod.rs"]
+mod conformance;
+
+#[tokio::test]
+async fn async_conformance() {
+    // Both record-framed drafts negotiate datagrams. QMux00's unsupported
+    // datagram behavior is covered in datagram.rs.
+    for version in [Version::QMux01, Version::QMux02] {
+        conformance::check(
+            pair(version).await,
+            web_transport_trait::Error::session_error,
+        )
+        .await;
+    }
+}

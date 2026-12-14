@@ -1,9 +1,4 @@
-//! Drive a real quiche session entirely through the poll surface.
-//!
-//! Nothing here calls an `async` method on the transport — every operation goes
-//! through `web_transport_trait::poll`, stepped with `poll_fn`. Unlike quinn, quiche
-//! reaches this with no retained futures at all: `ez` exposes a `poll_*` for every
-//! step, so opening a stream is a plain state machine over them.
+//! Trait conformance and quiche's poll waiter lifetime.
 
 use std::{
     future::poll_fn,
@@ -73,59 +68,20 @@ async fn pair() -> Result<(
     Ok((client, server))
 }
 
-/// Open, write, finish, accept and read — all through `poll_*`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_uni_stream_round_trips_through_the_poll_surface() -> Result<()> {
-    let (mut client, mut server) = pair().await?;
+#[path = "../../web-transport-trait/tests/conformance/mod.rs"]
+mod conformance;
+#[path = "../../web-transport-trait/tests/conformance/poll.rs"]
+mod poll;
 
-    let mut send = poll_fn(|cx| client.poll_open_uni(cx)).await?;
-    poll_fn(|cx| send.poll_write(cx, b"hello")).await?;
-    send.finish()?;
-
-    let mut recv = poll_fn(|cx| server.poll_accept_uni(cx)).await?;
-
-    let mut dst = [0u8; 16];
-    let size = poll_fn(|cx| recv.poll_read(cx, &mut dst))
-        .await?
-        .context("stream ended early")?;
-    assert_eq!(&dst[..size], b"hello");
-
+#[tokio::test]
+async fn async_conformance() -> Result<()> {
+    conformance::check(pair().await?, web_transport_trait::Error::session_error).await;
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_bi_stream_round_trips_through_the_poll_surface() -> Result<()> {
-    let (mut client, mut server) = pair().await?;
-
-    let (mut client_send, mut client_recv) = poll_fn(|cx| client.poll_open_bi(cx)).await?;
-    poll_fn(|cx| client_send.poll_write(cx, b"ping")).await?;
-
-    let (mut server_send, mut server_recv) = poll_fn(|cx| server.poll_accept_bi(cx)).await?;
-
-    let mut dst = [0u8; 16];
-    let size = poll_fn(|cx| server_recv.poll_read(cx, &mut dst))
-        .await?
-        .context("stream ended early")?;
-    assert_eq!(&dst[..size], b"ping");
-
-    poll_fn(|cx| server_send.poll_write(cx, b"pong")).await?;
-    let size = poll_fn(|cx| client_recv.poll_read(cx, &mut dst))
-        .await?
-        .context("stream ended early")?;
-    assert_eq!(&dst[..size], b"pong");
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn datagrams_round_trip_through_the_poll_surface() -> Result<()> {
-    let (mut client, mut server) = pair().await?;
-
-    poll_fn(|cx| client.poll_send_datagram(cx, b"dgram")).await?;
-
-    let received = poll_fn(|cx| server.poll_recv_datagram(cx)).await?;
-    assert_eq!(&received[..], b"dgram");
-
+async fn poll_conformance() -> Result<()> {
+    poll::check(pair().await?).await;
     Ok(())
 }
 
