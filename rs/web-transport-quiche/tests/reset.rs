@@ -121,13 +121,23 @@ async fn reset_stream_keeps_connection_alive() -> Result<()> {
     }
     drop(prev);
 
+    // An oversized reply must not look like a complete message. The next stream still works.
+    let (mut send, mut recv) = session.open_bi().await?;
+    send.write_all(b"info").await?;
+    send.finish()?;
+    assert!(matches!(
+        recv.read_all(2).await,
+        Err(web_transport_trait::ReadAllError::TooLong)
+    ));
+    assert_eq!(recv.read_all(1).await?.as_ref(), b"g");
+
     // The connection must still be fully usable after all those resets.
     let (mut send, mut recv) = session.open_bi().await.context("open liveness stream")?;
     send.write_all(b"info")
         .await
         .context("write liveness request")?;
     send.finish().context("finish liveness request")?;
-    let reply = recv.read_all(1024).await.context("read liveness reply")?;
+    let reply = recv.read_all(4).await.context("read liveness reply")?;
     assert_eq!(
         reply.as_ref(),
         b"pong",

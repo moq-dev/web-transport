@@ -65,6 +65,8 @@ pub mod ws;
 
 use proto::*;
 
+// Keep transport-specific types in their modules so names like ws::Client and
+// tls::Client do not collide at the crate root.
 pub use config::{Config, Protocol};
 pub use error::Error;
 pub use proto::Version;
@@ -72,16 +74,7 @@ pub use session::{RecvStream, SendStream, Session};
 #[cfg(unix)]
 pub use socket::TcpStats;
 pub use socket::{SharedSocketStats, SocketStats};
-pub use stream::{StreamDir, StreamId};
-// Transport-specific types are deliberately *not* re-exported here; they stay
-// behind their module path (`transport::Transport`, `ws::Client`, `tls::Client`,
-// ...) so that names shared across transports don't collide at the crate root.
-
-/// All supported ALPN identifiers, in preference order.
-///
-/// The legacy `webtransport` identifier is for WebSocket only. Omit it on TLS.
-/// For version-specific ALPNs, use [`Version::alpn()`].
-pub const ALPNS: &[&str] = &["qmux-02", "qmux-01", "qmux-00", "webtransport"];
+pub(crate) use stream::{StreamDir, StreamId};
 
 // Compile the README examples as doctests so they track the API.
 #[cfg(all(doctest, feature = "tcp"))]

@@ -7,9 +7,6 @@ use crate::ez;
 /// An error returned when exchanging HTTP/3 SETTINGS frames.
 #[derive(Error, Debug, Clone)]
 pub enum SettingsError {
-    #[error("quic stream was closed early")]
-    UnexpectedEnd,
-
     #[error("protocol error")]
     Proto(#[from] web_transport_proto::SettingsError),
 
@@ -24,7 +21,7 @@ pub enum SettingsError {
 }
 
 /// HTTP/3 SETTINGS frame exchange for WebTransport support negotiation.
-pub struct Settings {
+pub(crate) struct Settings {
     pub(crate) peer: web_transport_proto::Settings,
     // Held only so the control streams stay open until dropped.
     _send: ez::SendStream,

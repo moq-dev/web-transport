@@ -6,9 +6,6 @@ use tokio::try_join;
 #[stack_error(derive, from_sources)]
 #[derive(Clone)]
 pub enum SettingsError {
-    #[error("quic stream was closed early")]
-    UnexpectedEnd,
-
     #[error("protocol error")]
     ProtoError(#[error(source, from, std_err)] web_transport_proto::SettingsError),
 

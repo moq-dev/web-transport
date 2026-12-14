@@ -10,7 +10,7 @@ export function install(): boolean {
 }
 
 export default Session;
-export { WebTransportError, type WebTransportErrorOptions } from "./error.ts";
+export { WebTransportError } from "./error.ts";
 export { Request } from "./request.ts";
 export { Server, type ServerOptions } from "./server.ts";
 export type { ConnectionStats, DatagramStats, ReliabilityMode, SessionOptions, TransportOptions } from "./session.ts";

@@ -69,13 +69,13 @@ async fn round_trip(client: &Session, server: &Session) {
     send.write(b"ping").await.unwrap();
     send.finish().unwrap();
     let mut recv = server.accept_uni().await.unwrap();
-    assert_eq!(recv.read_all().await.unwrap().as_ref(), b"ping");
+    assert_eq!(recv.read_all(4).await.unwrap().as_ref(), b"ping");
 
     let mut send = server.open_uni().await.unwrap();
     send.write(b"pong").await.unwrap();
     send.finish().unwrap();
     let mut recv = client.accept_uni().await.unwrap();
-    assert_eq!(recv.read_all().await.unwrap().as_ref(), b"pong");
+    assert_eq!(recv.read_all(4).await.unwrap().as_ref(), b"pong");
 }
 
 /// A prefixed ALPN carries both the version and the application protocol.

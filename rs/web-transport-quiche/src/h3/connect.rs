@@ -7,9 +7,6 @@ use crate::ez;
 /// An error returned when exchanging the HTTP/3 CONNECT handshake.
 #[derive(Error, Debug, Clone)]
 pub enum ConnectError {
-    #[error("quic stream was closed early")]
-    UnexpectedEnd,
-
     #[error("protocol error")]
     Proto(#[from] web_transport_proto::ConnectError),
 
@@ -38,7 +35,7 @@ impl Connecting {
     /// Accept an HTTP/3 CONNECT request from the client.
     ///
     /// This is called by the server to receive the CONNECT request.
-    pub async fn accept(conn: &ez::Connection) -> Result<Self, ConnectError> {
+    pub(crate) async fn accept(conn: &ez::Connection) -> Result<Self, ConnectError> {
         // Accept the stream that will be used to send the HTTP CONNECT request.
         // If they try to send any other type of HTTP request, we will error out.
         let (send, mut recv) = conn.accept_bi().await?;
@@ -54,14 +51,15 @@ impl Connecting {
         })
     }
 
-    pub async fn ok(self) -> Result<Connected, ConnectError> {
+    #[cfg(test)]
+    pub(crate) async fn ok(self) -> Result<Connected, ConnectError> {
         self.respond(ConnectResponse::default()).await
     }
 
     /// Send an HTTP/3 CONNECT response to the client.
     ///
     /// This is called by the server to accept or reject the connection.
-    pub async fn respond(
+    pub(crate) async fn respond(
         mut self,
         response: impl Into<ConnectResponse>,
     ) -> Result<Connected, ConnectError> {
@@ -82,7 +80,10 @@ impl Connecting {
     ///
     /// Waits for delivery or peer termination, subject to the QUIC idle timeout.
     /// Cancel the future to impose an application deadline.
-    pub async fn reject(self, response: impl Into<ConnectResponse>) -> Result<(), ConnectError> {
+    pub(crate) async fn reject(
+        self,
+        response: impl Into<ConnectResponse>,
+    ) -> Result<(), ConnectError> {
         let mut connect = self.respond(response).await?;
         // RFC 9114 §4.1.1: a complete response can stop the request with H3_NO_ERROR.
         connect.recv.stop(0x100);
@@ -102,7 +103,7 @@ impl core::ops::Deref for Connecting {
     }
 }
 
-pub struct Connected {
+pub(crate) struct Connected {
     // The request that was sent by the client.
     pub request: ConnectRequest,
 

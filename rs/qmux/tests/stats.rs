@@ -42,7 +42,7 @@ async fn occupancy_and_credit_are_distinct_from_handles_and_cumulative_limits() 
         })
         .await;
         uni.finish().unwrap();
-        assert_eq!(received.read_all().await.unwrap().as_ref(), b"one");
+        assert_eq!(received.read_all(3).await.unwrap().as_ref(), b"one");
         assert_eq!(client.stats().streams().unwrap().uni.open, 0);
         // Retaining the completed frontend does not keep a transport slot open.
         drop(received);
@@ -55,7 +55,7 @@ async fn occupancy_and_credit_are_distinct_from_handles_and_cumulative_limits() 
         next.write(b"two").await.unwrap();
         let mut received = server.accept_uni().await.unwrap();
         next.reset(7);
-        assert!(received.read_all().await.is_err());
+        assert!(received.read_all(3).await.is_err());
         assert_eq!(client.stats().streams().unwrap().uni.open, 0);
 
         let (mut send, mut recv) = client.open_bi().await.unwrap();
@@ -64,10 +64,10 @@ async fn occupancy_and_credit_are_distinct_from_handles_and_cumulative_limits() 
         assert_eq!(client.stats().streams().unwrap().bidi.open, 1);
         assert_eq!(server.stats().streams().unwrap().bidi.open, 0);
         send.finish().unwrap();
-        request.read_all().await.unwrap();
+        request.read_all(7).await.unwrap();
         assert_eq!(client.stats().streams().unwrap().bidi.open, 1);
         reply.finish().unwrap();
-        recv.read_all().await.unwrap();
+        recv.read_all(0).await.unwrap();
         assert_eq!(client.stats().streams().unwrap().bidi.open, 0);
         client.close(0, "done");
         assert_eq!(

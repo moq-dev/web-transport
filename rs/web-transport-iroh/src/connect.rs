@@ -8,9 +8,6 @@ use web_transport_proto::{ConnectRequest, ConnectResponse, VarInt};
 #[derive(Clone)]
 #[stack_error(derive, from_sources)]
 pub enum ConnectError {
-    #[error("quic stream was closed early")]
-    UnexpectedEnd,
-
     #[error("protocol error")]
     ProtoError(#[error(source, from, std_err)] web_transport_proto::ConnectError),
 

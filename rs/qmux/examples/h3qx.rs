@@ -20,6 +20,9 @@ use url::Url;
 use web_transport_proto::{ConnectRequest, ConnectResponse, Settings};
 use web_transport_trait::{RecvStream, SendStream, Session as _};
 
+// Bound each SETTINGS or CONNECT message in this example.
+const MAX_HANDSHAKE_SIZE: usize = 64 * 1024;
+
 /// The ALPN for HTTP/3 over QMux draft-01.
 const H3QX_ALPN: &str = "h3qx-01";
 
@@ -71,7 +74,7 @@ async fn recv_settings(session: &Session) -> anyhow::Result<Settings> {
     let mut uni = session.accept_uni().await?;
 
     // Read all data from the control stream.
-    let data = uni.read_all().await?;
+    let data = uni.read_all(MAX_HANDSHAKE_SIZE).await?;
     let settings = Settings::decode(&mut data.as_ref()).inspect_err(|err| {
         if matches!(err, web_transport_proto::SettingsError::InvalidWtEnabled(_)) {
             session.close(0x109, "invalid SETTINGS_WT_ENABLED");
@@ -107,7 +110,7 @@ async fn run_client(session: Session) -> anyhow::Result<()> {
     println!("[client] sent CONNECT request");
 
     // Read the response.
-    let response_data = recv.read_all().await?;
+    let response_data = recv.read_all(MAX_HANDSHAKE_SIZE).await?;
     let response = ConnectResponse::decode(&mut response_data.as_ref())?;
     println!(
         "[client] received response: {} (protocol={:?})",
@@ -130,7 +133,7 @@ async fn run_server(session: Session) -> anyhow::Result<()> {
     // Accept the bidi request stream with the CONNECT request.
     let (mut send, mut recv) = session.accept_bi().await?;
 
-    let request_data = recv.read_all().await?;
+    let request_data = recv.read_all(MAX_HANDSHAKE_SIZE).await?;
     let request = ConnectRequest::decode(&mut request_data.as_ref())?;
     println!(
         "[server] received CONNECT request: {} (protocols={:?})",

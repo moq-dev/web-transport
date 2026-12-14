@@ -45,7 +45,7 @@ async fn run(session: Session, version: Version) -> anyhow::Result<()> {
     let mut recv = tokio::time::timeout(TIMEOUT, session.accept_uni())
         .await
         .context("timed out accepting the client unidirectional stream")??;
-    let received = tokio::time::timeout(TIMEOUT, recv.read_all())
+    let received = tokio::time::timeout(TIMEOUT, recv.read_all(PAYLOAD_LEN))
         .await
         .context("timed out reading the client flow-control payload")??;
     if received.as_ref() != payload(CLIENT_SEED) {
@@ -67,10 +67,10 @@ async fn run(session: Session, version: Version) -> anyhow::Result<()> {
     let (mut send, mut recv) = tokio::time::timeout(TIMEOUT, session.accept_bi())
         .await
         .context("timed out accepting the bidirectional stream")??;
-    let request = tokio::time::timeout(TIMEOUT, recv.read_all())
+    let expected = format!("ping:{}", version.alpn());
+    let request = tokio::time::timeout(TIMEOUT, recv.read_all(expected.len()))
         .await
         .context("timed out reading the bidirectional request")??;
-    let expected = format!("ping:{}", version.alpn());
     if request.as_ref() != expected.as_bytes() {
         bail!("unexpected bidirectional request");
     }

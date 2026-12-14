@@ -22,7 +22,7 @@ mod send;
 mod server;
 mod socket;
 mod stream;
-pub mod tls;
+mod tls;
 
 pub use client::*;
 pub use connection::*;

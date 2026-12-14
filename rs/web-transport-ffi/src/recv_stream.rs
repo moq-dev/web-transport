@@ -23,7 +23,7 @@ pub struct RecvStream {
 }
 
 impl RecvStream {
-    pub fn new(stream: web_transport_quinn::RecvStream) -> Arc<Self> {
+    pub(crate) fn new(stream: web_transport_quinn::RecvStream) -> Arc<Self> {
         Arc::new(Self {
             inner: Arc::new(Mutex::new(stream)),
             cancel: CancellationToken::new(),

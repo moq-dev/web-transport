@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [**breaking**] Replace `ALPNS` with `Version::ALL.iter().copied().map(Version::alpn)`.
+  Use the session's stream handles instead of importing internal `StreamDir` or
+  `StreamId`. Pass a byte limit to `read_all` and handle `web_transport_trait::ReadAllError`.
+
 ## [0.7.0](https://github.com/moq-dev/web-transport/compare/qmux-v0.6.6...qmux-v0.7.0) - 2026-11-23
 
 ### Added

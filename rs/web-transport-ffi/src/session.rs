@@ -26,7 +26,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(session: web_transport_quinn::Session) -> Arc<Self> {
+    pub(crate) fn new(session: web_transport_quinn::Session) -> Arc<Self> {
         Arc::new(Self {
             inner: Some(session),
         })

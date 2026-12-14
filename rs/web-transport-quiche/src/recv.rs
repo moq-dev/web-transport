@@ -5,6 +5,7 @@ use std::{
 
 use bytes::{BufMut, Bytes};
 use tokio::io::{AsyncRead, ReadBuf};
+use web_transport_trait::ReadAllError;
 
 use crate::{ez, waiters::Parked, StreamError};
 
@@ -53,9 +54,9 @@ impl RecvStream {
         self.inner.read_buf(buf).await.map_err(Into::into)
     }
 
-    /// Read until the end of the stream or the limit is hit.
-    pub async fn read_all(&mut self, max: usize) -> Result<Bytes, StreamError> {
-        self.inner.read_all(max).await.map_err(Into::into)
+    /// Read through FIN or return [ReadAllError::TooLong] after consuming one excess byte.
+    pub async fn read_all(&mut self, max: usize) -> Result<Bytes, ReadAllError<StreamError>> {
+        web_transport_trait::RecvStream::read_all(self, max).await
     }
 
     /// Tell the other end to stop sending data with the given error code.

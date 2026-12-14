@@ -28,7 +28,7 @@ async fn qmux02_tcp_stream_round_trip() {
             .unwrap();
 
         let mut recv = session.accept_uni().await.unwrap();
-        let payload = recv.read_all().await.unwrap();
+        let payload = recv.read_all(6).await.unwrap();
 
         let mut send = session.open_uni().await.unwrap();
         send.write(&payload).await.unwrap();
@@ -47,7 +47,7 @@ async fn qmux02_tcp_stream_round_trip() {
     send.finish().unwrap();
 
     let mut recv = session.accept_uni().await.unwrap();
-    let echoed = recv.read_all().await.unwrap();
+    let echoed = recv.read_all(6).await.unwrap();
     assert_eq!(echoed.as_ref(), b"qmux02");
 
     session.close(0, "done");
@@ -70,7 +70,7 @@ async fn default_config_uses_qmux02() {
             .await
             .unwrap();
         let mut recv = session.accept_uni().await.unwrap();
-        assert_eq!(recv.read_all().await.unwrap().as_ref(), b"default");
+        assert_eq!(recv.read_all(7).await.unwrap().as_ref(), b"default");
     });
 
     let session = qmux::tcp::Config::new(qmux::Config::default().version)
@@ -123,7 +123,7 @@ async fn qmux02_ping_keeps_idle_session_alive() {
     send.write(b"alive").await.unwrap();
     send.finish().unwrap();
     let mut recv = server.accept_uni().await.unwrap();
-    assert_eq!(recv.read_all().await.unwrap().as_ref(), b"alive");
+    assert_eq!(recv.read_all(5).await.unwrap().as_ref(), b"alive");
 
     client.close(0, "done");
 }
@@ -151,7 +151,7 @@ async fn finished_send_stream_closes_cleanly() {
     send.finish().unwrap();
 
     let mut recv = server.accept_uni().await.unwrap();
-    assert_eq!(recv.read_all().await.unwrap().as_ref(), b"goaway");
+    assert_eq!(recv.read_all(6).await.unwrap().as_ref(), b"goaway");
 
     // Both sessions stay open: the stream alone is closed.
     tokio::time::timeout(Duration::from_secs(1), send.closed())

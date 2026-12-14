@@ -49,8 +49,7 @@ pub use ez::{
 pub use http;
 pub use web_transport_proto as proto;
 
-/// Re-export kio, whose [`Waiter`](kio::Waiter) is how a caller of [`SessionAccept`]'s
-/// poll methods holds its place in the accept queue.
+/// Supplies the waiter used by [`ez::Connection::poll_accept_uni`].
 pub use kio;
 
 /// The ALPN used for WebTransport over HTTP/3.

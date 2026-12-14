@@ -188,7 +188,7 @@ pub struct SessionRequest {
 }
 
 impl SessionRequest {
-    pub fn new(request: web_transport_quinn::Request) -> Arc<Self> {
+    pub(crate) fn new(request: web_transport_quinn::Request) -> Arc<Self> {
         let url = request.url.to_string();
         let addr = request.conn().remote_address();
         Arc::new(Self {

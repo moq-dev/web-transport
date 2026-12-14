@@ -47,6 +47,11 @@ pass through 32-bit codes and also recognize mapped codes from older peers.
 
 ## Receive defaults
 
+Use `RecvStream::read_all(max)` when a complete message ends at FIN. It collects
+at most `max` bytes. At the limit, including zero, it waits for FIN or consumes
+one additional byte and returns `ReadAllError::TooLong`. A reset or other
+transport failure returns `ReadAllError::Read(err)`, even at the limit.
+
 The default async and poll receive helpers initialize at most 8 KiB of destination
 bytes before passing them to a safe `read` or `poll_read` implementation. The work
 per call stays bounded even when the destination has a large allocation and the
