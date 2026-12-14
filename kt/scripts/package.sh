@@ -74,13 +74,11 @@ for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 done
 
 # --- JVM desktop resources (JNA classpath layout) ---
-for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu universal-apple-darwin aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc; do
+for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu universal-apple-darwin x86_64-pc-windows-msvc; do
     case "$target" in
         x86_64-unknown-linux-gnu)  dir="linux-x86-64";     libname="libweb_transport_ffi.so" ;;
         aarch64-unknown-linux-gnu) dir="linux-aarch64";    libname="libweb_transport_ffi.so" ;;
         universal-apple-darwin)    dir="darwin";           libname="libweb_transport_ffi.dylib" ;;
-        aarch64-apple-darwin)      dir="darwin-aarch64";   libname="libweb_transport_ffi.dylib" ;;
-        x86_64-apple-darwin)       dir="darwin-x86-64";    libname="libweb_transport_ffi.dylib" ;;
         x86_64-pc-windows-msvc)    dir="win32-x86-64";     libname="web_transport_ffi.dll" ;;
     esac
     src="$LIB_DIR/$target/$libname"

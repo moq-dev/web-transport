@@ -13,4 +13,4 @@ export default Session;
 export { WebTransportError, type WebTransportErrorOptions } from "./error.ts";
 export { Request } from "./request.ts";
 export { Server, type ServerOptions } from "./server.ts";
-export type { SessionOptions, TransportOptions } from "./session.ts";
+export type { ConnectionStats, DatagramStats, ReliabilityMode, SessionOptions, TransportOptions } from "./session.ts";

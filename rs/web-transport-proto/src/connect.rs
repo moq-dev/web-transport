@@ -46,7 +46,7 @@ pub enum ConnectError {
     #[error("expected authority header")]
     WrongAuthority,
 
-    #[error("expected webtransport, got: {0:?}")]
+    #[error("expected webtransport or webtransport-h3, got: {0:?}")]
     WrongProtocol(Option<String>),
 
     #[error("expected path header")]
@@ -127,15 +127,28 @@ pub struct ConnectRequest {
     /// Non-ASCII values, including valid UTF-8, are rejected with
     /// [`ConnectError::InvalidHttpHeaderValue`] when decoding and encoding.
     pub headers: http::HeaderMap,
+
+    protocol: &'static str,
 }
 
 impl ConnectRequest {
     pub fn new(url: impl Into<Url>) -> Self {
         Self {
+            protocol: "webtransport",
             url: url.into(),
             protocols: Vec::new(),
             headers: http::HeaderMap::new(),
         }
+    }
+
+    /// Select the extended CONNECT token from the server's HTTP/3 SETTINGS.
+    pub fn with_peer_settings(mut self, settings: &crate::Settings) -> Self {
+        self.protocol = if settings.wt_enabled() {
+            "webtransport-h3"
+        } else {
+            "webtransport"
+        };
+        self
     }
 
     pub fn with_protocol(mut self, protocol: impl Into<String>) -> Self {
@@ -208,10 +221,11 @@ impl ConnectRequest {
             o => return Err(ConnectError::WrongMethod(o)),
         };
 
-        let protocol = headers.get(":protocol");
-        if protocol != Some("webtransport") {
-            return Err(ConnectError::WrongProtocol(protocol.map(|s| s.to_string())));
-        }
+        let protocol = match headers.get(":protocol") {
+            Some("webtransport") => "webtransport",
+            Some("webtransport-h3") => "webtransport-h3",
+            other => return Err(ConnectError::WrongProtocol(other.map(str::to_owned))),
+        };
 
         // Structured lists combine all field lines before parsing (RFC 8941 §4.2).
         let protocols = headers
@@ -251,6 +265,7 @@ impl ConnectRequest {
         Ok(Self {
             url,
             protocols,
+            protocol,
             headers: raw_headers,
         })
     }
@@ -286,7 +301,7 @@ impl ConnectRequest {
             None => self.url.path().to_string(),
         };
         headers.append(":path", &path_and_query);
-        headers.append(":protocol", "webtransport");
+        headers.append(":protocol", self.protocol);
 
         if !self.protocols.is_empty() {
             let encoded = protocol_negotiation::encode_list(&self.protocols)?;
@@ -303,11 +318,7 @@ impl ConnectRequest {
 
 impl From<Url> for ConnectRequest {
     fn from(url: Url) -> Self {
-        Self {
-            url,
-            protocols: Vec::new(),
-            headers: http::HeaderMap::new(),
-        }
+        Self::new(url)
     }
 }
 
