@@ -12,6 +12,10 @@ See the [package and backend selection guide](https://github.com/moq-dev/web-tra
 bun add @moq/web-transport
 ```
 
+Keep optional dependencies enabled. The native binary comes from the
+`@moq/web-transport-<platform>` package for your system. Installing with
+`--omit=optional` skips it, so Node.js cannot load the module.
+
 ## Client
 
 Connect to a WebTransport server using the `Session` class, which implements the W3C `WebTransport` interface:
@@ -220,7 +224,8 @@ nix develop --command bun run --cwd js/web-transport test:runtime
 ```
 
 This builds the native release artifact, runs the package prepack build to emit
-JavaScript and declarations, packs the package, and extracts it into
+JavaScript and declarations, and checks that the main package contains no native
+binaries. It extracts the packed main and host platform packages side by side in
 a temporary `node_modules` directory. The tests import the packaged entry point
 under the Nix shell's Node runtime and exercise a local client/server connection,
 uni/bi streams, datagrams, close information, and blocked readers waking on close.
