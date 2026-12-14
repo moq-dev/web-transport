@@ -173,6 +173,8 @@ async fn peer_stream_codes() -> Result<()> {
     for &(wire, expected) in stream_code_cases::HTTP3 {
         let (mut send, mut recv) = client.open_bi().await?;
         let (mut tx, mut rx) = peer.accept_bi().await?;
+        tx.write_all(b"y").await?;
+        assert_eq!(recv.read(&mut [0]).await?, Some(1));
         rx.stop(wire);
         tx.reset(wire);
 
@@ -188,6 +190,8 @@ async fn peer_stream_codes() -> Result<()> {
                 poll_fn(|cx| recv.poll_closed(cx)).await,
             ),
         ] {
+            stream_code_cases::check_error(stop.as_ref().unwrap_err(), expected);
+            stream_code_cases::check_error(reset.as_ref().unwrap_err(), expected);
             if let Some(app) = expected {
                 assert!(
                     matches!(stop, Err(StreamError::Stop(c)) if c == app),
