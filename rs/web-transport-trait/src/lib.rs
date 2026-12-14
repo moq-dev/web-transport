@@ -406,20 +406,21 @@ pub trait RecvStream: MaybeSend {
         max: usize,
     ) -> impl Future<Output = Result<Bytes, ReadAllError<Self::Error>>> + MaybeSend {
         async move {
-            let mut buf = BytesMut::new();
-            self.read_all_buf(&mut (&mut buf).limit(max))
-                .await
-                .map_err(ReadAllError::Read)?;
-            if buf.len() == max
-                && self
-                    .read(&mut [0])
-                    .await
-                    .map_err(ReadAllError::Read)?
-                    .is_some()
-            {
-                return Err(ReadAllError::TooLong);
+            let mut buf = BytesMut::new().limit(max);
+            while buf.has_remaining_mut() {
+                let read = self.read_buf(&mut buf).await.map_err(ReadAllError::Read)?;
+                if read.is_none() {
+                    return Ok(buf.into_inner().freeze());
+                }
             }
-            Ok(buf.freeze())
+
+            // Only FIN proves an exact fit. An empty read is neither FIN nor overflow.
+            while let Some(n) = self.read(&mut [0]).await.map_err(ReadAllError::Read)? {
+                if n > 0 {
+                    return Err(ReadAllError::TooLong);
+                }
+            }
+            Ok(buf.into_inner().freeze())
         }
     }
 

@@ -122,6 +122,7 @@ fn write_buf_advances_only_by_what_was_accepted() {
 struct DripRecv {
     remaining: Bytes,
     end: Option<TestError>,
+    empty_once: bool,
 }
 
 impl DripRecv {
@@ -129,6 +130,7 @@ impl DripRecv {
         Self {
             remaining: Bytes::from_static(data),
             end: None,
+            empty_once: false,
         }
     }
 }
@@ -137,6 +139,9 @@ impl RecvStream for DripRecv {
     type Error = TestError;
 
     async fn read(&mut self, dst: &mut [u8]) -> Result<Option<usize>, TestError> {
+        if std::mem::take(&mut self.empty_once) {
+            return Ok(Some(0));
+        }
         if self.remaining.is_empty() {
             return self.end.take().map_or(Ok(None), Err);
         }
@@ -162,6 +167,7 @@ fn read_all_checks_fin_at_the_limit() {
         for len in 0..=5 {
             let input = &b"hello"[..len];
             let mut recv = DripRecv::new(input);
+            recv.empty_once = true;
             let result = block_on(recv.read_all(max));
             if len <= max {
                 assert_eq!(result.unwrap(), input);
