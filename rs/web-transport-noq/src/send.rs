@@ -128,10 +128,12 @@ impl SendStream {
         self.stream.finish().map_err(Into::into)
     }
 
+    /// Set the send priority. Higher values are scheduled first.
     pub fn set_priority(&self, order: i32) -> Result<(), ClosedStream> {
         self.stream.set_priority(order).map_err(Into::into)
     }
 
+    /// Return the current send priority of this stream.
     pub fn priority(&self) -> Result<i32, ClosedStream> {
         self.stream.priority().map_err(Into::into)
     }

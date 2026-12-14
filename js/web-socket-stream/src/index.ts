@@ -18,29 +18,41 @@ export type WebSocketStreamData = Uint8Array | string;
 
 /** Resolved value of {@link WebSocketStreamLike.opened}. */
 export interface WebSocketStreamOpenEvent {
+	/** Incoming messages as text or binary chunks. */
 	readable: ReadableStream<WebSocketStreamData>;
+	/** Outgoing messages with write backpressure. */
 	writable: WritableStream<WebSocketStreamData>;
+	/** Extensions negotiated during the WebSocket handshake. */
 	extensions: string;
+	/** Selected WebSocket subprotocol, or an empty string if none. */
 	protocol: string;
 }
 
 /** Resolved value of {@link WebSocketStreamLike.closed}. */
 export interface WebSocketStreamCloseEvent {
+	/** WebSocket status code reported on closure. */
 	closeCode: number;
+	/** Close reason reported by the socket. */
 	reason: string;
 }
 
 /** Argument to {@link WebSocketStreamLike.close}. */
 export interface WebSocketStreamCloseInfo {
+	/** WebSocket close code, either 1000 or an application code from 3000 to 4999. */
 	closeCode?: number;
+	/** Text to send with the close code. */
 	reason?: string;
 }
 
 /** The common shape implemented by both the native API and this ponyfill. */
 export interface WebSocketStreamLike {
+	/** The socket URL, or an empty string if the adopted socket provides none. */
 	readonly url: string;
+	/** Resolves with the message streams and negotiated handshake details. */
 	readonly opened: Promise<WebSocketStreamOpenEvent>;
+	/** Settles when the socket closes, reporting the close code and reason on success. */
 	readonly closed: Promise<WebSocketStreamCloseEvent>;
+	/** Begin the WebSocket closing handshake. */
 	close(closeInfo?: WebSocketStreamCloseInfo): void;
 	/** Ponyfill-only: resize the write-backpressure high-water mark at runtime
 	 *  (see {@link WebSocketStream.setHighWaterMark}). Absent on the native API,
@@ -75,25 +87,37 @@ type NativeWebSocketStreamConstructor = new (
 /** The slice of the `WebSocket` API this ponyfill relies on. Both the browser
  *  `WebSocket` and Node's `ws` satisfy it. */
 export interface WebSocketLike {
+	/** Representation used for incoming binary messages. */
 	binaryType: string;
 	/** Absent on some server-side implementations; only used to report
 	 *  {@link WebSocketStreamLike.url} for an adopted socket. */
 	readonly url?: string;
+	/** Bytes queued for transmission. */
 	readonly bufferedAmount: number;
+	/** Current WebSocket connection state. */
 	readonly readyState: number;
+	/** Selected WebSocket subprotocol, or an empty string if none. */
 	readonly protocol: string;
+	/** Extensions negotiated during the WebSocket handshake. */
 	readonly extensions: string;
+	/** Queue a text or binary message for transmission. */
 	send(data: string | ArrayBufferLike | ArrayBufferView): void;
+	/** Start closing the socket with an optional status and reason. */
 	close(code?: number, reason?: string): void;
+	/** Called when the handshake completes. */
 	onopen: ((ev: unknown) => void) | null;
+	/** Called with each incoming message. */
 	onmessage: ((ev: { data: unknown }) => void) | null;
+	/** Called when the socket reports an error. */
 	onerror: ((ev: unknown) => void) | null;
+	/** Called with the status and reason when the socket closes. */
 	onclose: ((ev: { code?: number; reason?: string }) => void) | null;
 }
 
 /** Constructor for a {@link WebSocketLike} (e.g. the global `WebSocket` or `ws`). */
 export type WebSocketConstructor = new (url: string, protocols?: string | string[]) => WebSocketLike;
 
+/** Handshake, cancellation, and write backpressure options. */
 export interface WebSocketStreamOptions {
 	/** Subprotocols to advertise via `Sec-WebSocket-Protocol`. */
 	protocols?: string[];
@@ -135,8 +159,11 @@ function drain(ws: WebSocketLike, highWaterMark: () => number): Promise<void> | 
 
 /** A `WebSocketStream` implemented over a plain `WebSocket`. */
 export class WebSocketStream implements WebSocketStreamLike {
+	/** The socket URL, or an empty string if the adopted socket provides none. */
 	readonly url: string;
+	/** Resolves with the message streams and negotiated handshake details. */
 	readonly opened: Promise<WebSocketStreamOpenEvent>;
+	/** Settles when the socket closes, reporting the close code and reason on success. */
 	readonly closed: Promise<WebSocketStreamCloseEvent>;
 	#ws: WebSocketLike;
 	#highWaterMark: number;
@@ -250,6 +277,7 @@ export class WebSocketStream implements WebSocketStreamLike {
 		return new WebSocketStream(ws, options);
 	}
 
+	/** Close the socket, omitting both fields if the close code is absent or invalid. */
 	close(closeInfo: WebSocketStreamCloseInfo = {}): void {
 		if (validCloseCode(closeInfo.closeCode)) {
 			this.#ws.close(closeInfo.closeCode, closeInfo.reason);

@@ -946,6 +946,7 @@ fn log_header_error(err: SessionError, direction: &'static str) {
     }
 }
 
+/// A snapshot of transport statistics for the session.
 pub struct SessionStats {
     stats: noq::ConnectionStats,
     path: Option<noq::PathStats>,

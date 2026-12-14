@@ -6,18 +6,23 @@ use tokio::try_join;
 #[stack_error(derive, from_sources)]
 #[derive(Clone)]
 pub enum SettingsError {
+    /// The peer’s HTTP/3 settings could not be decoded.
     #[error("protocol error")]
     ProtoError(#[error(source, from, std_err)] web_transport_proto::SettingsError),
 
+    /// The peer did not advertise WebTransport support.
     #[error("WebTransport is not supported")]
     WebTransportUnsupported,
 
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     ConnectionError(#[error(source, from, std_err)] endpoint::ConnectionError),
 
+    /// Reading the control stream failed.
     #[error("read error")]
     ReadError(#[error(source, from, std_err)] endpoint::ReadError),
 
+    /// Writing the control stream failed.
     #[error("write error")]
     WriteError(#[error(source, from, std_err)] endpoint::WriteError),
 }

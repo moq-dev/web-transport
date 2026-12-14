@@ -1,3 +1,7 @@
+//! Native Node.js bindings for WebTransport sessions and streams over Quinn.
+
+#![warn(missing_docs)]
+
 use std::sync::Arc;
 
 use napi::bindgen_prelude::*;
@@ -67,10 +71,12 @@ pub enum NapiErrorSource {
 /// A stream failure carrying the fields of W3C `WebTransportError`.
 #[napi(object)]
 pub struct NapiStreamError {
+    /// Whether the failure affects one stream or the whole session.
     pub source: NapiErrorSource,
     /// The peer's RESET_STREAM or STOP_SENDING code, or null for a session failure or a code
     /// outside the WebTransport range.
     pub stream_error_code: Option<u32>,
+    /// Diagnostic text for the JavaScript error.
     pub message: String,
 }
 
@@ -604,7 +610,9 @@ impl NapiSession {
 #[derive(Clone)]
 #[napi(object)]
 pub struct NapiCloseInfo {
+    /// Application code sent when closing the session.
     pub close_code: u32,
+    /// Explanation supplied by the closing endpoint.
     pub reason: String,
 }
 

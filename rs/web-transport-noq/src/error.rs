@@ -7,6 +7,7 @@ use crate::{ConnectError, SettingsError};
 /// An error returned when connecting to a WebTransport endpoint.
 #[derive(Error, Debug, Clone)]
 pub enum ClientError {
+    /// An I/O operation on the endpoint failed.
     #[error("failed to bind client endpoint")]
     IoError(#[source] Arc<std::io::Error>),
 
@@ -14,34 +15,43 @@ pub enum ClientError {
     #[error(transparent)]
     Crypto(#[from] crate::crypto::ConfigError),
 
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     Connection(#[from] noq::ConnectionError),
 
+    /// The HTTP/3 SETTINGS exchange failed.
     #[error("failed to exchange h3 settings")]
     SettingsError(#[from] SettingsError),
 
+    /// The WebTransport CONNECT exchange failed.
     #[error("failed to exchange h3 connect")]
     HttpError(#[from] ConnectError),
 
+    /// Noq could not start the outgoing connection.
     #[error("quic error")]
     NoqError(#[from] noq::ConnectError),
 
+    /// The server name is not a valid DNS name.
     #[error("invalid DNS name: {0}")]
     InvalidDnsName(String),
 
+    /// TLS configuration failed.
     #[error("rustls error")]
     Rustls(#[from] rustls::Error),
 }
 
-/// An errors returned by [`crate::Session`], split based on if they are underlying QUIC errors or WebTransport errors.
+/// A QUIC or WebTransport error returned by [`crate::Session`].
 #[derive(Clone, Error, Debug)]
 pub enum SessionError {
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     ConnectionError(#[source] noq::ConnectionError),
 
+    /// The WebTransport session closed or its framing failed.
     #[error("webtransport error")]
     WebTransportError(#[from] WebTransportError),
 
+    /// QUIC could not queue the outgoing datagram.
     #[error("send datagram error")]
     SendDatagramError(#[from] noq::SendDatagramError),
 }
@@ -88,15 +98,19 @@ pub(crate) fn decode_stream_code(code: noq::VarInt, raw: bool) -> Option<u32> {
 /// An error in a WebTransport stream header or session capsule.
 #[derive(Clone, Error, Debug)]
 pub enum WebTransportError {
+    /// The session closed with an application code and reason.
     #[error("closed: code={0} reason={1}")]
     Closed(u32, String),
 
+    /// The stream refers to an unknown WebTransport session.
     #[error("unknown session")]
     UnknownSession,
 
+    /// Reading from the underlying stream failed.
     #[error("read error")]
     ReadError(#[from] noq::ReadExactError),
 
+    /// Writing to the underlying stream failed.
     #[error("write error")]
     WriteError(#[from] noq::WriteError),
 
@@ -150,15 +164,19 @@ impl From<ResetError> for ReadError {
 /// An error when writing to [`crate::SendStream`]. Similar to [`noq::WriteError`].
 #[derive(Clone, Error, Debug)]
 pub enum WriteError {
+    /// The peer asked us to stop sending with the given application code.
     #[error("STOP_SENDING: {0}")]
     Stopped(u32),
 
+    /// The STOP_SENDING code is outside the WebTransport range.
     #[error("invalid STOP_SENDING: {0}")]
     InvalidStopped(noq::VarInt),
 
+    /// The session ended during the stream operation.
     #[error("session error")]
     SessionError(#[from] SessionError),
 
+    /// This stream direction is already closed.
     #[error("stream closed")]
     ClosedStream,
 }
@@ -182,15 +200,19 @@ impl From<noq::WriteError> for WriteError {
 /// An error when reading from [`crate::RecvStream`]. Similar to [`noq::ReadError`].
 #[derive(Clone, Error, Debug)]
 pub enum ReadError {
+    /// The session ended during the stream operation.
     #[error("session error")]
     SessionError(#[from] SessionError),
 
+    /// The peer reset this stream with the given application code.
     #[error("RESET_STREAM: {0}")]
     Reset(u32),
 
+    /// The RESET_STREAM code is outside the WebTransport range.
     #[error("invalid RESET_STREAM: {0}")]
     InvalidReset(noq::VarInt),
 
+    /// This stream direction is already closed.
     #[error("stream already closed")]
     ClosedStream,
 }
@@ -214,9 +236,11 @@ impl From<noq::ReadError> for ReadError {
 /// An error returned by [`crate::RecvStream::read_exact`]. Similar to [`noq::ReadExactError`].
 #[derive(Clone, Error, Debug)]
 pub enum ReadExactError {
+    /// The stream ended after this many bytes of the requested read.
     #[error("finished early")]
     FinishedEarly(usize),
 
+    /// Reading from the underlying stream failed.
     #[error("read error")]
     ReadError(#[from] ReadError),
 }
@@ -233,9 +257,11 @@ impl From<noq::ReadExactError> for ReadExactError {
 /// An error returned by [`crate::RecvStream::read_to_end`]. Similar to [`noq::ReadToEndError`].
 #[derive(Clone, Error, Debug)]
 pub enum ReadToEndError {
+    /// The remaining stream data exceeded the requested byte limit.
     #[error("too long")]
     TooLong,
 
+    /// Reading from the underlying stream failed.
     #[error("read error")]
     ReadError(#[from] ReadError),
 }
@@ -267,18 +293,23 @@ pub enum ServerError {
     #[error(transparent)]
     Crypto(#[from] crate::crypto::ConfigError),
 
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     Connection(#[from] noq::ConnectionError),
 
+    /// The HTTP/3 SETTINGS exchange failed.
     #[error("failed to exchange h3 settings")]
     SettingsError(#[from] SettingsError),
 
+    /// The WebTransport CONNECT exchange failed.
     #[error("failed to exchange h3 connect")]
     ConnectError(#[from] ConnectError),
 
+    /// An I/O operation on the endpoint failed.
     #[error("io error")]
     IoError(#[source] Arc<std::io::Error>),
 
+    /// TLS configuration failed.
     #[error("rustls error")]
     Rustls(#[from] rustls::Error),
 }

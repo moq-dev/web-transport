@@ -23,6 +23,8 @@
 //! If you want to support HTTP/3 on the same host/port, you should use another crate (ex. `h3-webtransport`).
 //! If you want to support multiple WebTransport sessions over the same QUIC connection... you should just dial a new QUIC connection instead.
 
+#![warn(missing_docs)]
+
 // External
 // Public only so web-transport-ffi shares the JNI lookup; not a supported API.
 #[cfg(target_os = "android")]

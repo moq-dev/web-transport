@@ -76,12 +76,15 @@ impl ConnectionStats {
 /// An errors returned by [Connection].
 #[derive(Clone, Error, Debug)]
 pub enum ConnectionError {
+    /// The QUIC implementation reported a connection error.
     #[error("quiche error")]
     Quiche(#[from] quiche::Error),
 
+    /// The peer closed the QUIC connection with this code and reason.
     #[error("remote CONNECTION_CLOSE: code={0} reason={1}")]
     Remote(u64, String),
 
+    /// The local endpoint closed the QUIC connection with this code and reason.
     #[error("local CONNECTION_CLOSE: code={0} reason={1}")]
     Local(u64, String),
 

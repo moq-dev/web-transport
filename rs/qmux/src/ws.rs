@@ -79,6 +79,7 @@ where
         + Send
         + 'static,
 {
+    /// Start configuring a session over an already upgraded WebSocket.
     pub fn new(ws: T) -> Self {
         Self {
             ws,
@@ -182,6 +183,7 @@ pub struct Client {
 }
 
 impl Client {
+    /// Create a client with the default WebSocket negotiation settings.
     pub fn new() -> Self {
         Self::default()
     }
@@ -355,6 +357,7 @@ pub struct Server {
 }
 
 impl Server {
+    /// Create a server with the default WebSocket negotiation settings.
     pub fn new() -> Self {
         Self::default()
     }

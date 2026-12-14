@@ -253,6 +253,7 @@ fn stream_options() -> WebTransportSendStreamOptions {
 }
 
 impl Session {
+    /// Wrap an existing browser WebTransport connection and its URL.
     pub fn new(inner: WebTransport, url: Url) -> Self {
         // TODO use the web_sys bindings when updated.
         // Until then, we try to access the protocol property on the inner object.

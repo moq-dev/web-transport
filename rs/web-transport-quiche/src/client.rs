@@ -6,18 +6,23 @@ use crate::{ez, h3, Connection, Settings};
 /// An error returned when connecting to a WebTransport endpoint.
 #[derive(thiserror::Error, Debug, Clone)]
 pub enum ClientError {
+    /// An I/O operation on the endpoint failed.
     #[error("io error")]
     Io(#[source] Arc<std::io::Error>),
 
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     Connection(#[from] ez::ConnectionError),
 
+    /// The HTTP/3 SETTINGS exchange failed.
     #[error("settings error")]
     Settings(#[from] h3::SettingsError),
 
+    /// The WebTransport CONNECT exchange failed.
     #[error("connect error")]
     Connect(#[from] h3::ConnectError),
 
+    /// The URL cannot be used to open a WebTransport session.
     #[error("invalid URL: {0}")]
     InvalidUrl(String),
 }

@@ -42,6 +42,12 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
+[tool.ruff]
+extend-exclude = ["python/web_transport/_uniffi"]
+
+[tool.ruff.lint]
+select = ["D1"]
+
 [dependency-groups]
 dev = [
     "maturin>=1.0,<2.0",

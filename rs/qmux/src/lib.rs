@@ -28,6 +28,8 @@
 //! [`transport::Transport`] yourself, and pass it to [`Session::connect`] /
 //! [`Session::accept`].
 
+#![warn(missing_docs)]
+
 // ALPN/subprotocol negotiation is only used by the TLS and WebSocket transports.
 #[cfg(any(feature = "tls", feature = "ws"))]
 mod alpn;

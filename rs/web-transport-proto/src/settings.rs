@@ -12,19 +12,22 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::{Frame, StreamUni, VarInt, VarIntUnexpectedEnd, MAX_FRAME_SIZE};
 
+/// An HTTP/3 setting identifier.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Setting(pub VarInt);
 
 impl Setting {
+    /// Decode a setting identifier without consuming its value.
     pub fn decode<B: Buf>(buf: &mut B) -> Result<Self, VarIntUnexpectedEnd> {
         Ok(Setting(VarInt::decode(buf)?))
     }
 
+    /// Append only the setting identifier.
     pub fn encode<B: BufMut>(&self, buf: &mut B) {
         self.0.encode(buf)
     }
 
-    // Reference : https://datatracker.ietf.org/doc/html/rfc9114#section-7.2.4.1
+    /// Whether this identifier is reserved for HTTP/3 greasing.
     pub fn is_grease(&self) -> bool {
         self.0.is_grease()
     }
@@ -52,50 +55,52 @@ impl Debug for Setting {
     }
 }
 
-macro_rules! settings {
-    {$($name:ident = $val:expr,)*} => {
-        impl Setting {
-            $(pub const $name: Setting = Setting(VarInt::from_u32($val));)*
-        }
-    }
+impl Setting {
+    /// Maximum dynamic QPACK table capacity in bytes.
+    pub const QPACK_MAX_TABLE_CAPACITY: Self = Self(VarInt::from_u32(0x1));
+    /// Maximum uncompressed field section size in bytes.
+    pub const MAX_FIELD_SECTION_SIZE: Self = Self(VarInt::from_u32(0x6));
+    /// Maximum streams that may block on QPACK instructions.
+    pub const QPACK_BLOCKED_STREAMS: Self = Self(VarInt::from_u32(0x7));
+    /// Support for extended CONNECT.
+    pub const ENABLE_CONNECT_PROTOCOL: Self = Self(VarInt::from_u32(0x8));
+    /// Support for HTTP datagrams.
+    pub const ENABLE_DATAGRAM: Self = Self(VarInt::from_u32(0x33));
+    /// Legacy HTTP datagram support identifier.
+    pub const ENABLE_DATAGRAM_DEPRECATED: Self = Self(VarInt::from_u32(0xFFD277));
+    /// WebTransport support flag used before draft 06.
+    pub const WEBTRANSPORT_ENABLE_DEPRECATED: Self = Self(VarInt::from_u32(0x2b603742));
+    /// WebTransport session limit used before draft 06.
+    pub const WEBTRANSPORT_MAX_SESSIONS_DEPRECATED: Self = Self(VarInt::from_u32(0x2b603743));
+    /// Legacy WebTransport session limit.
+    pub const WEBTRANSPORT_MAX_SESSIONS: Self = Self(VarInt::from_u32(0xc671706a));
+    /// WebTransport session limit from draft 14.
+    pub const WT_MAX_SESSIONS: Self = Self(VarInt::from_u32(0x14e9cd29));
+    /// WebTransport support flag introduced in draft 15.
+    pub const WT_ENABLED: Self = Self(VarInt::from_u32(0x2c7cf000));
 }
 
-settings! {
-    // These are for HTTP/3 and we can ignore them
-    QPACK_MAX_TABLE_CAPACITY = 0x1, // default is 0, which disables QPACK dynamic table
-    MAX_FIELD_SECTION_SIZE = 0x6,
-    QPACK_BLOCKED_STREAMS = 0x7,
-
-    // Both of these are required for WebTransport
-    ENABLE_CONNECT_PROTOCOL = 0x8,
-    ENABLE_DATAGRAM = 0x33,
-    ENABLE_DATAGRAM_DEPRECATED = 0xFFD277, // still used by Chrome
-
-    // Removed in draft 06
-    WEBTRANSPORT_ENABLE_DEPRECATED = 0x2b603742,
-    WEBTRANSPORT_MAX_SESSIONS_DEPRECATED = 0x2b603743,
-
-    // Legacy session limits
-    WEBTRANSPORT_MAX_SESSIONS = 0xc671706a,
-    WT_MAX_SESSIONS = 0x14e9cd29, // draft 14 (Safari)
-    WT_ENABLED = 0x2c7cf000, // drafts 15 and 16
-}
-
+/// Failure processing SETTINGS on the HTTP/3 control stream.
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 pub enum SettingsError {
+    /// The input ended before the SETTINGS frame was complete.
     #[error("unexpected end of input")]
     UnexpectedEnd,
 
+    /// The stream did not start with the control stream type.
     #[error("unexpected stream type {0:?}")]
     UnexpectedStreamType(StreamUni),
 
+    /// The first non-grease frame was not SETTINGS.
     #[error("unexpected frame {0:?}")]
     UnexpectedFrame(Frame),
 
+    /// The payload ended partway through a setting identifier or value.
     #[error("invalid size")]
     InvalidSize,
 
+    /// A control stream frame exceeded the size limit.
     #[error("frame too large")]
     FrameTooLarge,
 
@@ -103,6 +108,7 @@ pub enum SettingsError {
     #[error("invalid SETTINGS_WT_ENABLED: {0}")]
     InvalidWtEnabled(u64),
 
+    /// Reading or writing the control stream failed.
     #[error("io error")]
     Io(#[source] Arc<std::io::Error>),
 }
@@ -113,11 +119,12 @@ impl From<std::io::Error> for SettingsError {
     }
 }
 
-// A map of settings to values.
+/// HTTP/3 settings indexed by identifier.
 #[derive(Default, Debug)]
 pub struct Settings(HashMap<Setting, VarInt>);
 
 impl Settings {
+    /// Decode a control stream prefix and its initial SETTINGS frame.
     pub fn decode<B: Buf>(buf: &mut B) -> Result<Self, SettingsError> {
         let typ = StreamUni::decode(buf).map_err(|_| SettingsError::UnexpectedEnd)?;
         if typ != StreamUni::CONTROL {
@@ -204,6 +211,7 @@ impl Settings {
         }
     }
 
+    /// Append the control stream type and SETTINGS frame.
     pub fn encode<B: BufMut>(&self, buf: &mut B) {
         self.encode_frame(self.payload_size(), buf);
     }
@@ -227,6 +235,7 @@ impl Settings {
         }
     }
 
+    /// Write the control stream type and SETTINGS frame to the stream.
     pub async fn write<S: AsyncWrite + Unpin>(&self, stream: &mut S) -> Result<(), SettingsError> {
         let size = self.payload_size();
         let capacity = StreamUni::CONTROL.0.size()
@@ -239,6 +248,7 @@ impl Settings {
         Ok(())
     }
 
+    /// Advertise WebTransport and its prerequisites across supported draft versions.
     pub fn enable_webtransport(&mut self, max_sessions: u32) {
         let max = VarInt::from_u32(max_sessions);
 
@@ -265,7 +275,7 @@ impl Settings {
         self.get(&Setting::WT_ENABLED) == Some(&VarInt::from_u32(1))
     }
 
-    // Returns the maximum number of sessions supported.
+    /// Return the advertised session limit, or zero if WebTransport is unsupported.
     pub fn supports_webtransport(&self) -> u64 {
         // Sent by Chrome 114.0.5735.198 (July 19, 2023)
         // Setting(1): 65536,              // qpack_max_table_capacity

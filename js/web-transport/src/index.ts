@@ -1,7 +1,7 @@
 import { WebTransportError } from "./error.ts";
 import Session from "./session.ts";
 
-// Install polyfill if WebTransport is not available, returning true if installed
+/** Install the Node.js polyfill if WebTransport is absent and return whether it was installed. */
 export function install(): boolean {
 	if ("WebTransport" in globalThis) return false;
 	globalThis.WebTransport = Session;

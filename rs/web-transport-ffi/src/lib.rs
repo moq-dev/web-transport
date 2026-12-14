@@ -1,9 +1,9 @@
 //! UniFFI bindings for [`web_transport_quinn`].
 //!
-//! Exposes a WebTransport client/server API to Swift, Kotlin, and Python via
-//! UniFFI. The shape mirrors `web-transport-quinn` with `Mutex<Option<T>>`
-//! take-out patterns for `finish()`/`reset()` and a single shared tokio
-//! runtime (`ffi::RUNTIME`).
+//! Swift, Kotlin, and Python clients and servers share a Tokio runtime
+//! that drives their sessions and streams.
+
+#![warn(missing_docs)]
 
 #[cfg(target_os = "android")]
 mod android;

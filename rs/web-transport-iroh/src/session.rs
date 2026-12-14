@@ -725,6 +725,7 @@ impl web_transport_trait::Session for Session {
     }
 }
 
+/// A snapshot of transport statistics for the session.
 pub struct SessionStats {
     stats: iroh::endpoint::ConnectionStats,
     selected_path_stats: Option<PathStats>,

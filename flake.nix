@@ -76,6 +76,7 @@
           pkgs.openssl
           pkgs.xxd
           pkgs.python312
+          pkgs.ruff
           pkgs.uv
           pkgs.pkg-config
           pkgs.cmake

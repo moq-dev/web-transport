@@ -8,12 +8,15 @@ use crate::{ez, h3};
 /// An error returned when receiving a new WebTransport session.
 #[derive(thiserror::Error, Debug, Clone)]
 pub enum ServerError {
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     Connection(#[from] ez::ConnectionError),
 
+    /// The HTTP/3 SETTINGS exchange failed.
     #[error("settings error")]
     Settings(#[from] h3::SettingsError),
 
+    /// The WebTransport CONNECT exchange failed.
     #[error("connect error")]
     Connect(#[from] h3::ConnectError),
 }

@@ -7,6 +7,7 @@ export type ServerOptions = TransportOptions;
 
 const { NapiServer } = napi;
 
+/** A Node.js WebTransport listener for incoming HTTP/3 sessions. */
 export class Server {
 	#inner: InstanceType<typeof NapiServer>;
 
@@ -19,12 +20,14 @@ export class Server {
 		return new Server(NapiServer.bind(addr, certPem, keyPem, options));
 	}
 
+	/** Wait for the next request, returning null when the listener closes. */
 	async accept(): Promise<Request | null> {
 		const inner = await this.#inner.accept();
 		if (!inner) return null;
 		return new Request(inner);
 	}
 
+	/** Stop accepting new sessions. */
 	close(): void {
 		this.#inner.close();
 	}

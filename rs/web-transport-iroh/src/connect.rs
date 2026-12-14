@@ -8,15 +8,19 @@ use web_transport_proto::{ConnectRequest, ConnectResponse, VarInt};
 #[derive(Clone)]
 #[stack_error(derive, from_sources)]
 pub enum ConnectError {
+    /// The CONNECT message could not be encoded or decoded.
     #[error("protocol error")]
     ProtoError(#[error(source, from, std_err)] web_transport_proto::ConnectError),
 
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     ConnectionError(#[error(source, from, std_err)] endpoint::ConnectionError),
 
+    /// Reading the CONNECT stream failed.
     #[error("read error")]
     ReadError(#[error(source, from, std_err)] endpoint::ReadError),
 
+    /// Writing to the CONNECT stream failed.
     #[error("write error")]
     WriteError(#[error(source, from, std_err)] endpoint::WriteError),
 
@@ -24,6 +28,7 @@ pub enum ConnectError {
     /// The peer rejected the session; includes its status, protocol and headers.
     ErrorStatus(Box<ConnectResponse>),
 
+    /// The selected application protocol was not offered by the client.
     #[error("server returned protocol not in request: {_0}")]
     ProtocolMismatch(String),
 }
