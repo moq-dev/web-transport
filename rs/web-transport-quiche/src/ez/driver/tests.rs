@@ -431,3 +431,73 @@ fn notification_racing_with_send_retirement_is_harmless() {
         assert!(driver.poll(&waiter, &mut pair.client).is_pending());
     }
 }
+
+#[test]
+fn stale_send_notification_wakes_writer_after_ack() {
+    use std::{pin::Pin, sync::atomic::AtomicBool, task::Wake};
+    use tokio::io::AsyncWrite;
+
+    #[derive(Default)]
+    struct Writer(AtomicBool);
+
+    impl Wake for Writer {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let mut pair = Pair::new();
+    let mut driver = driver(false);
+    let id = StreamId::CLIENT_UNI;
+    let state = Lock::new(SendState::new(id));
+    let mut send = super::super::SendStream::new(id, state.clone(), driver.state.clone());
+    driver.send.insert(id, state);
+    pair.client.stream_send(id.into(), &[], false).unwrap();
+
+    let writer = Arc::new(Writer::default());
+    let waker = Waker::from(writer.clone());
+    let mut cx = Context::from_waker(&waker);
+
+    // An incremental write puts the stream back on quiche's writable list.
+    driver.write(&mut pair.client).unwrap();
+    assert!(matches!(
+        Pin::new(&mut send).poll_write(&mut cx, b"a"),
+        Poll::Ready(Ok(1))
+    ));
+    assert!(matches!(
+        driver.poll(&Waiter::noop(), &mut pair.client),
+        Poll::Ready(Ok(()))
+    ));
+
+    // The writable callback drains the next byte before the driver polls
+    // its application notification. Another stream then takes all credit.
+    assert!(matches!(
+        Pin::new(&mut send).poll_write(&mut cx, b"b"),
+        Poll::Ready(Ok(1))
+    ));
+    driver.write(&mut pair.client).unwrap();
+    let capacity = pair.client.stream_capacity(id.into()).unwrap();
+    assert!(capacity > 0);
+    assert_eq!(
+        pair.client
+            .stream_send(6, &vec![0; capacity], false)
+            .unwrap(),
+        capacity
+    );
+    assert!(matches!(
+        driver.poll(&Waiter::noop(), &mut pair.client),
+        Poll::Ready(Ok(()))
+    ));
+    assert_eq!(pair.client.stream_capacity(id.into()).unwrap(), 0);
+    assert!(Pin::new(&mut send).poll_write(&mut cx, b"x").is_pending());
+    assert!(!writer.0.load(Ordering::Relaxed));
+
+    pair.pump();
+    assert!(pair.client.stream_capacity(id.into()).unwrap() > 0);
+    driver.write(&mut pair.client).unwrap();
+    assert!(writer.0.load(Ordering::Relaxed), "writer missed the ACK");
+    assert!(matches!(
+        Pin::new(&mut send).poll_write(&mut cx, b"x"),
+        Poll::Ready(Ok(1))
+    ));
+}
