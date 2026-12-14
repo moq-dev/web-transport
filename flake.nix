@@ -80,8 +80,8 @@
           pkgs.uv
           pkgs.pkg-config
           pkgs.cmake
-          # Required to compile boringssl (via bindgen loading libclang)
-          pkgs.llvmPackages.libclang.lib
+          # boring-sys needs both libclang and the toolchain header paths.
+          pkgs.rustPlatform.bindgenHook
           # Node runtime tests and NPM publishing.
           pkgs.nodejs_24
         ];
@@ -94,16 +94,10 @@
           packages = tools;
 
           shellHook = ''
-            # Point bindgen at Nix's libclang; otherwise clang-sys may load a host
-            # LLVM (such as a CI runner's) whose dependencies the shell lacks.
-            export LIBCLANG_PATH=${pkgs.llvmPackages.libclang.lib}/lib
-            # Linux Python extension wheels also need the compiler's C++ runtime.
-            export LD_LIBRARY_PATH=${
-              pkgs.lib.makeLibraryPath (
-                [ pkgs.llvmPackages.libclang.lib ]
-                ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.stdenv.cc.cc.lib ]
-              )
-            }:$LD_LIBRARY_PATH
+            ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              # Linux Python extension wheels need the compiler's C++ runtime.
+              export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            ''}
 
             # Puts mbx's Cargo shim ahead of the shell's toolchain on any host
             # that set one up, so Cargo builds through mbx's shared compile
