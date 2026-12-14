@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [**breaking**] `SendStream::stopped()` now returns `StoppedError` on failure and
+  `RecvStream::received_reset()` returns `ResetError`. Match `SessionError(err)` for
+  session failures and `InvalidCode(raw)` for invalid peer codes. The receive
+  stream trait's `closed()` now reports peer resets as read errors.
+
 ## [0.8.1](https://github.com/moq-dev/web-transport/compare/web-transport-quinn-v0.8.0...web-transport-quinn-v0.8.1) - 2025-09-04
 
 ### Other

@@ -231,7 +231,7 @@ pub trait SendStream {
     ///
     /// This includes:
     /// - We sent a RESET_STREAM via [`reset`](Self::reset)
-    /// - We received a STOP_SENDING via [`RecvStream::stop`]
+    /// - We received a STOP_SENDING via [`RecvStream::stop`] (returns an error)
     /// - A FIN is acknowledged by the peer via [`finish`](Self::finish)
     ///
     /// Some implementations do not support FIN acknowledgement, in which case this
@@ -327,7 +327,7 @@ pub trait RecvStream {
     /// Poll until the stream has been closed by either side.
     ///
     /// This includes:
-    /// - We received a RESET_STREAM via [`SendStream::reset`]
+    /// - We received a RESET_STREAM via [`SendStream::reset`] (returns an error)
     /// - We sent a STOP_SENDING via [`stop`](Self::stop)
     /// - We received a FIN via [`SendStream::finish`] and read all data.
     fn poll_closed(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>>;

@@ -431,3 +431,60 @@ fn notification_racing_with_send_retirement_is_harmless() {
         assert!(driver.poll(&waiter, &mut pair.client).is_pending());
     }
 }
+
+#[test]
+fn close_preserves_pending_read() {
+    let mut pair = Pair::new();
+    let mut driver = driver(true);
+    let id = StreamId::CLIENT_BI;
+    let waiter = Waiter::noop();
+    pair.client.stream_send(id.into(), b"data", false).unwrap();
+    pair.pump();
+    driver.read(&mut pair.server).unwrap();
+    let Poll::Ready(Ok((_, _, state))) = driver.state.lock().poll_accept_bi(&waiter) else {
+        panic!("stream not accepted");
+    };
+    let mut recv = crate::ez::RecvStream::new(id, state, driver.state.clone());
+    assert!(recv.poll_read_chunk(&waiter, 4).is_pending());
+    assert!(recv.poll_closed(&waiter).is_pending());
+    let _ = driver.poll(&waiter, &mut pair.server);
+    assert!(
+        matches!(recv.poll_read_chunk(&waiter, 4), Poll::Ready(Ok(Some(bytes))) if bytes == b"data"[..])
+    );
+}
+
+#[test]
+fn close_observes_reset_with_unread_data() {
+    for already_reset in [false, true] {
+        let mut pair = Pair::new();
+        let mut driver = driver(true);
+        let id = StreamId::CLIENT_BI;
+        pair.client.stream_send(id.into(), b"data", false).unwrap();
+        pair.pump();
+        driver.read(&mut pair.server).unwrap();
+        let Poll::Ready(Ok((_, _, state))) = driver.state.lock().poll_accept_bi(&Waiter::noop())
+        else {
+            panic!("stream not accepted");
+        };
+        let mut recv = crate::ez::RecvStream::new(id, state, driver.state.clone());
+        let waiter = Waiter::noop();
+        if !already_reset {
+            assert!(recv.poll_closed(&waiter).is_pending());
+            let _ = driver.poll(&waiter, &mut pair.server);
+            assert!(pair.server.stream_readable(id.into()));
+        }
+        pair.client
+            .stream_shutdown(id.into(), quiche::Shutdown::Write, 42)
+            .unwrap();
+        pair.pump();
+        driver.read(&mut pair.server).unwrap();
+        if already_reset && recv.poll_closed(&waiter).is_pending() {
+            let _ = driver.poll(&waiter, &mut pair.server);
+        }
+        assert!(matches!(
+            recv.poll_closed(&waiter),
+            Poll::Ready(Err(crate::ez::StreamError::Reset(42)))
+        ));
+        assert!(!driver.recv.contains_key(&id));
+    }
+}

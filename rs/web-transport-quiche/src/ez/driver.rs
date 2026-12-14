@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use rustls_pki_types::CertificateDer;
 use std::{
-    collections::{hash_map, HashMap, HashSet, VecDeque},
+    collections::{hash_map, BTreeSet, HashMap, HashSet, VecDeque},
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -443,6 +443,8 @@ pub(super) struct Driver {
 
     send: HashMap<StreamId, Lock<SendState>>,
     recv: HashMap<StreamId, Lock<RecvState>>,
+    // Close waiters whose unread data prevents another readability edge.
+    unread_closing: BTreeSet<StreamId>,
 
     // Datagrams. Only the outbound half is a channel now; inbound datagrams and
     // accepted streams are queued in `DriverState` so they can be polled.
@@ -465,6 +467,7 @@ impl Driver {
             state,
             send: HashMap::new(),
             recv: HashMap::new(),
+            unread_closing: BTreeSet::new(),
             dgram_out,
             dgram_max,
             keep_alive: keep_alive.map(KeepAlive::new),
@@ -529,33 +532,26 @@ impl Driver {
 
             tracing::trace!(?stream_id, "reading stream");
 
-            if let hash_map::Entry::Occupied(mut entry) = self.recv.entry(stream_id) {
-                let state = entry.get_mut();
-                let mut state = state.lock();
-
-                // Wake after dropping the lock to avoid deadlock
-                let waker = state.flush(qconn)?;
-                let closed = state.is_closed();
-                drop(state);
-
-                if closed {
-                    entry.remove();
-                }
-
-                if let Some(waker) = waker {
-                    waker.wake();
-                }
-
-                continue;
-            }
-
-            if stream_id.is_bi() {
+            if self.recv.contains_key(&stream_id) {
+                self.flush_recv(qconn, stream_id)?;
+            } else if stream_id.is_bi() {
                 self.accept_bi(qconn, stream_id)?
             } else {
                 self.accept_uni(qconn, stream_id)?
             }
         }
 
+        // quiche only re-arms stream_readable_next once all data is read.
+        // A reset can discard that data without another readability edge.
+        let reset: Vec<_> = self
+            .unread_closing
+            .iter()
+            .copied()
+            .filter(|id| qconn.stream_finished((*id).into()))
+            .collect();
+        for id in reset {
+            self.flush_recv(qconn, id)?;
+        }
         Ok(())
     }
 
@@ -792,7 +788,12 @@ impl Driver {
             let state = entry.get_mut();
             let mut state = state.lock();
 
-            let waker = state.flush(qconn)?;
+            let waiters = state.flush(qconn)?;
+            if state.waiting_for_close() && qconn.stream_readable(stream_id.into()) {
+                self.unread_closing.insert(stream_id);
+            } else {
+                self.unread_closing.remove(&stream_id);
+            }
             let closed = state.is_closed();
             drop(state);
 
@@ -800,7 +801,7 @@ impl Driver {
                 entry.remove();
             }
 
-            if let Some(waker) = waker {
+            for waker in waiters.into_iter().flatten() {
                 waker.wake();
             }
         } else {
