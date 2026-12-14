@@ -29,7 +29,8 @@ pub struct ClientConfig {
     pub server_certificate_hashes: Option<Vec<Vec<u8>>>,
     #[uniffi(default = false)]
     pub no_cert_verification: bool,
-    pub congestion_control: CongestionControl,
+    #[uniffi(default = None)]
+    pub congestion_control: Option<CongestionControl>,
     #[uniffi(default = Some(30.0))]
     pub max_idle_timeout_secs: Option<f64>,
     #[uniffi(default = None)]
@@ -41,7 +42,7 @@ impl Default for ClientConfig {
         Self {
             server_certificate_hashes: None,
             no_cert_verification: false,
-            congestion_control: CongestionControl::Default,
+            congestion_control: None,
             max_idle_timeout_secs: Some(30.0),
             keep_alive_interval_secs: None,
         }
@@ -114,7 +115,7 @@ impl Client {
                 .transpose()
                 .map_err(|_| WebTransportError::invalid("invalid keep_alive_interval_secs"))?,
         );
-        match config.congestion_control {
+        match config.congestion_control.unwrap_or_default() {
             CongestionControl::Default => {}
             CongestionControl::Throughput => {
                 transport.congestion_controller_factory(Arc::new(
