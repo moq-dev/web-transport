@@ -1,3 +1,7 @@
+//! Transport-independent interfaces for WebTransport sessions, streams, and statistics.
+
+#![warn(missing_docs)]
+
 pub mod poll;
 mod util;
 
@@ -107,8 +111,11 @@ pub trait Error: std::error::Error + MaybeSend + MaybeSync + 'static {
 /// The session can be cloned to create multiple handles.
 /// The session will be closed on drop.
 pub trait Session: Clone + MaybeSend + MaybeSync + 'static {
+    /// Writable stream half returned by this session.
     type SendStream: SendStream;
+    /// Readable stream half returned by this session.
     type RecvStream: RecvStream;
+    /// Failure reported by a session operation.
     type Error: Error;
 
     /// Block until the peer creates a new unidirectional stream.
@@ -171,6 +178,7 @@ pub trait Session: Clone + MaybeSend + MaybeSync + 'static {
 /// QUIC streams have flow control, which means the send rate is limited by the peer's receive window.
 /// The stream will be closed with a graceful FIN when dropped.
 pub trait SendStream: MaybeSend {
+    /// Failure reported by a send operation.
     type Error: Error;
 
     /// Write some of the buffer to the stream, returning how many bytes were
@@ -287,11 +295,39 @@ pub trait SendStream: MaybeSend {
     fn closed(&mut self) -> impl Future<Output = Result<(), Self::Error>> + MaybeSend;
 }
 
+/// Failure to read a complete stream within a byte limit.
+#[derive(Debug)]
+pub enum ReadAllError<E> {
+    /// The stream contained more bytes than allowed.
+    TooLong,
+    /// The transport failed before the end of the stream.
+    Read(E),
+}
+
+impl<E> std::fmt::Display for ReadAllError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLong => f.write_str("stream exceeds the byte limit"),
+            Self::Read(_) => f.write_str("failed to read stream"),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for ReadAllError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::TooLong => None,
+            Self::Read(err) => Some(err),
+        }
+    }
+}
+
 /// An incoming stream of bytes from the peer.
 ///
 /// All bytes are flushed in order and the stream is flow controlled.
 /// The stream will be closed with STOP_SENDING code=0 when dropped.
 pub trait RecvStream: MaybeSend {
+    /// Failure reported by a receive operation.
     type Error: Error;
 
     /// Read some data into the provided slice.
@@ -373,12 +409,27 @@ pub trait RecvStream: MaybeSend {
     /// - We received a FIN via [SendStream::finish] and read all data.
     fn closed(&mut self) -> impl Future<Output = Result<(), Self::Error>> + MaybeSend;
 
-    /// A helper to keep reading until the stream is closed.
-    fn read_all(&mut self) -> impl Future<Output = Result<Bytes, Self::Error>> + MaybeSend {
+    /// Read through FIN, consuming one extra byte on overflow to report [ReadAllError::TooLong].
+    fn read_all(
+        &mut self,
+        max: usize,
+    ) -> impl Future<Output = Result<Bytes, ReadAllError<Self::Error>>> + MaybeSend {
         async move {
-            let mut buf = BytesMut::new();
-            self.read_all_buf(&mut buf).await?;
-            Ok(buf.freeze())
+            let mut buf = BytesMut::new().limit(max);
+            while buf.has_remaining_mut() {
+                let read = self.read_buf(&mut buf).await.map_err(ReadAllError::Read)?;
+                if read.is_none() {
+                    return Ok(buf.into_inner().freeze());
+                }
+            }
+
+            // Only FIN proves an exact fit. An empty read is neither FIN nor overflow.
+            while let Some(n) = self.read(&mut [0]).await.map_err(ReadAllError::Read)? {
+                if n > 0 {
+                    return Err(ReadAllError::TooLong);
+                }
+            }
+            Ok(buf.into_inner().freeze())
         }
     }
 

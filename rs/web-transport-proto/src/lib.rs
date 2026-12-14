@@ -1,3 +1,7 @@
+//! Wire types and codecs for WebTransport over HTTP/3 and QUIC.
+
+#![warn(missing_docs)]
+
 mod capsule;
 mod connect;
 mod error;
@@ -23,3 +27,6 @@ mod qpack;
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
+
+#[cfg(test)]
+mod handshake;

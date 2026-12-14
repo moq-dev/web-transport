@@ -16,6 +16,10 @@ The [`h3` module](src/h3) handles the HTTP/3 setup for WebTransport.
 Certificates are configured through a BoringSSL hook because `tokio-quiche`'s
 file-based configuration only accepts a single TLS certificate.
 
+WebTransport `RecvStream::read_all(max)` uses the
+[bounded whole-stream read](../web-transport-trait/README.md#receive-defaults).
+The lower-level `ez::RecvStream::read_all(max)` returns a prefix when it reaches the limit.
+
 ## Accepting connections
 
 Both `ez::Server::accept` and `Server::accept` return `io::Result<Option<_>>`.

@@ -1,0 +1,249 @@
+name: Release Kotlin and Swift
+
+# Tag-triggered by the `web-transport-ffi-v*` tag that release-plz pushes.
+
+on:
+  push:
+    tags:
+      - "web-transport-ffi-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ffi-${{ github.ref }}
+
+jobs:
+  parse-version:
+    name: Parse version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Parse version
+        id: parse
+        run: .github/scripts/release.sh parse-version web-transport-ffi
+
+  build:
+    name: Build web-transport-ffi (${{ matrix.target }})
+    needs: [parse-version]
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Android
+          - target: aarch64-linux-android
+            os: ubuntu-latest
+          - target: armv7-linux-androideabi
+            os: ubuntu-latest
+          - target: x86_64-linux-android
+            os: ubuntu-latest
+          # Desktop JVM
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: universal-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          # iOS
+          - target: aarch64-apple-ios
+            os: macos-latest
+          - target: aarch64-apple-ios-sim
+            os: macos-latest
+          - target: x86_64-apple-ios
+            os: macos-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target == 'universal-apple-darwin' && 'x86_64-apple-darwin,aarch64-apple-darwin' || matrix.target }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cross-compilation tools (Linux ARM64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Install cargo-ndk (Android)
+        if: contains(matrix.target, 'android')
+        run: cargo install cargo-ndk
+
+      - name: Build
+        shell: bash
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+          IPHONEOS_DEPLOYMENT_TARGET: ${{ contains(matrix.target, 'apple-ios') && '16.0' || '' }}
+        run: ./rs/web-transport-ffi/build.sh --target "$BUILD_TARGET"
+
+      # Artifact names become the target directories on download.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: dist/${{ matrix.target }}/
+          if-no-files-found: error
+
+      - name: Generate bindings from the Linux library
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: ./rs/web-transport-ffi/build.sh --bindings-from dist/x86_64-unknown-linux-gnu/libweb_transport_ffi.so
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        with:
+          name: bindings
+          path: dist/bindings/
+          if-no-files-found: error
+
+  kotlin:
+    name: Package and publish Kotlin
+    needs: [parse-version, build]
+    runs-on: ubuntu-latest
+    environment: ffi-release
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Download per-target libs
+        uses: actions/download-artifact@v8
+        with:
+          path: libs
+          pattern: "{*-linux-*,universal-apple-darwin,*-windows-*}"
+
+      - name: Download bindings
+        uses: actions/download-artifact@v8
+        with:
+          name: bindings
+          path: bindings
+
+      - name: Stage native libs + bindings into the gradle module
+        env:
+          BUILD_VERSION: ${{ needs.parse-version.outputs.version }}
+        run: |
+          ./kt/scripts/package.sh \
+            --version "$BUILD_VERSION" \
+            --lib-dir libs \
+            --bindings-dir bindings/kotlin \
+            --output release-out
+
+      - name: Check R8 keep rules
+        run: ./kt/gradlew -p kt -Pandroid.enabled=true :r8-check:checkKeepRules
+
+      - name: Publish to Maven Central
+        # Only once PUBLISH_KOTLIN=true is set in repo variables. The
+        # dev.moq:web-transport coordinates require MAVEN_CENTRAL_* and
+        # SIGNING_* secrets to be configured.
+        if: vars.PUBLISH_KOTLIN == 'true'
+        env:
+          # Picked up by com.vanniktech.maven.publish via Gradle project properties.
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          ./kt/gradlew -p kt \
+            -Pwebtransportffi.version="${{ needs.parse-version.outputs.version }}" \
+            -Pandroid.enabled=true \
+            :web-transport:publishAndReleaseToMavenCentral --no-configuration-cache
+
+      - name: Upload local maven layout
+        uses: actions/upload-artifact@v7
+        with:
+          name: kotlin-package
+          path: release-out/*
+
+  swift:
+    name: Package Swift
+    needs: [parse-version, build]
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download per-target libs
+        uses: actions/download-artifact@v8
+        with:
+          path: libs
+          pattern: "*-apple-*"
+
+      - name: Download bindings
+        uses: actions/download-artifact@v8
+        with:
+          name: bindings
+          path: bindings
+
+      - name: Package
+        env:
+          BUILD_VERSION: ${{ needs.parse-version.outputs.version }}
+        run: |
+          ./swift/scripts/package.sh \
+            --version "$BUILD_VERSION" \
+            --lib-dir libs \
+            --bindings-dir bindings/swift \
+            --output release-out
+
+      - name: Build a Swift package consumer
+        env:
+          BUILD_VERSION: ${{ needs.parse-version.outputs.version }}
+        run: ./swift/scripts/check-package.sh "release-out/web-transport-ffi-${BUILD_VERSION}-swift.tar.gz"
+
+      - name: Upload Swift package
+        uses: actions/upload-artifact@v7
+        with:
+          name: swift-package
+          path: release-out/*
+
+  release-assets:
+    name: Attach assets to GitHub Release
+    needs: [swift, parse-version]
+    runs-on: ubuntu-latest
+    environment: ffi-release
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download Swift package
+        uses: actions/download-artifact@v8
+        with:
+          name: swift-package
+          path: release-assets
+
+      - name: List assets
+        run: ls -la release-assets
+
+      - name: Find previous tag
+        id: prev
+        run: .github/scripts/release.sh prev-tag web-transport-ffi
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TITLE: "WebTransport FFI v${{ needs.parse-version.outputs.version }}"
+          RELEASE_PREV_TAG: ${{ steps.prev.outputs.tag }}
+        run: .github/scripts/release.sh create release-assets/

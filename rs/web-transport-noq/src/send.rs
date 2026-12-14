@@ -5,7 +5,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use bytes::{Buf, Bytes};
+use bytes::Bytes;
 
 use crate::{
     error::{decode_stream_code, encode_stream_code},
@@ -128,10 +128,12 @@ impl SendStream {
         self.stream.finish().map_err(Into::into)
     }
 
+    /// Set the send priority. Higher values are scheduled first.
     pub fn set_priority(&self, order: i32) -> Result<(), ClosedStream> {
         self.stream.set_priority(order).map_err(Into::into)
     }
 
+    /// Return the current send priority of this stream.
     pub fn priority(&self) -> Result<i32, ClosedStream> {
         self.stream.priority().map_err(Into::into)
     }
@@ -184,14 +186,6 @@ impl web_transport_trait::SendStream for SendStream {
 
     async fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
         Self::write(self, buf).await
-    }
-
-    async fn write_buf<B: Buf + Send>(&mut self, buf: &mut B) -> Result<usize, Self::Error> {
-        // This can avoid making a copy when Buf is Bytes, as Noq will allocate anyway.
-        let size = buf.chunk().len();
-        let chunk = buf.copy_to_bytes(size);
-        self.write_chunk(chunk).await?;
-        Ok(size)
     }
 
     async fn write_chunk(&mut self, chunk: Bytes) -> Result<(), Self::Error> {

@@ -20,10 +20,11 @@ all-features = true
 qlog = ["noq/qlog"]
 
 [dependencies]
+anyhow = { workspace = true }
 bytes = "1"
 futures = "0.3"
 http = "1"
-kio = "0.6.2"
+kio = { workspace = true }
 noq = { version = "1.4", default-features = false, features = [
     "tracing-log",
     "runtime-tokio",
@@ -55,7 +56,6 @@ web-transport-trait = { workspace = true }
 jni = { version = "0.22", default-features = false }
 
 [dev-dependencies]
-anyhow = "1"
 # Independent peer and reference implementation for the crypto tests.
 aws-lc-rs = "1"
 clap = { version = "4", features = ["derive"] }

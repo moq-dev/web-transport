@@ -136,6 +136,7 @@ impl fmt::Display for VarInt {
 }
 
 impl VarInt {
+    /// Consume one QUIC variable-length integer from the buffer.
     pub fn decode<B: Buf>(r: &mut B) -> Result<Self, VarIntUnexpectedEnd> {
         if !r.has_remaining() {
             return Err(VarIntUnexpectedEnd);
@@ -184,11 +185,10 @@ impl VarInt {
     /// Returns `Ok(None)` if EOF is encountered before any byte is read,
     /// `Err(VarIntUnexpectedEnd)` if EOF occurs mid-varint, and
     /// `Ok(Some(varint))` on success.
-    pub async fn read_optional<S: AsyncRead + Unpin>(
+    pub(crate) async fn read_optional<S: AsyncRead + Unpin>(
         stream: &mut S,
     ) -> Result<Option<Self>, VarIntUnexpectedEnd> {
-        // 8 bytes is the max size of a varint
-        let mut buf = [0; 8];
+        let mut buf = [0; Self::MAX_SIZE];
 
         // Read the first byte because it includes the length.
         // EOF here means clean end-of-stream.
@@ -212,6 +212,7 @@ impl VarInt {
         Ok(Some(v))
     }
 
+    /// Append the shortest QUIC encoding of this integer.
     pub fn encode<B: BufMut>(&self, w: &mut B) {
         let x = self.0;
         if x < 2u64.pow(6) {
@@ -227,15 +228,15 @@ impl VarInt {
         }
     }
 
+    /// Write the shortest QUIC encoding of this integer to the stream.
     pub async fn write<S: AsyncWrite + Unpin>(
         &self,
         stream: &mut S,
     ) -> Result<(), VarIntUnexpectedEnd> {
-        // Super jaink but keeps everything on the stack.
-        let mut buf = [0u8; 8];
+        let mut buf = [0u8; Self::MAX_SIZE];
         let mut cursor: &mut [u8] = &mut buf;
         self.encode(&mut cursor);
-        let size = 8 - cursor.len();
+        let size = Self::MAX_SIZE - cursor.len();
 
         let mut cursor = &buf[..size];
         stream
@@ -252,6 +253,7 @@ impl VarInt {
 #[error("value too large for varint encoding")]
 pub struct VarIntBoundsExceeded;
 
+/// A complete variable-length integer could not be read or written.
 #[derive(Error, Debug, Copy, Clone, Eq, PartialEq)]
 #[error("unexpected end of buffer")]
 pub struct VarIntUnexpectedEnd;

@@ -1,6 +1,4 @@
 //! WebTransport server wrapped for UniFFI.
-//!
-//! Mirrors `rs/web-transport-python/src/server.rs`.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -9,28 +7,32 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 
 use crate::client::{build_server_tls, CongestionControl};
-use crate::error::{map_server_error, HttpHeader, WebTransportError};
+use crate::error::{map_server_error, report, HttpHeader, WebTransportError};
 use crate::ffi::{spawn_abortable, RUNTIME};
 use crate::session::{RemoteAddress, Session};
 
-/// Server configuration record.
-///
-/// `certificate_chain` is a list of DER-encoded certs (leaf first), and
-/// `private_key` is the DER-encoded private key. `bind` accepts any address
-/// quinn understands, e.g. `"[::]:4433"` or `"0.0.0.0:4433"`.
+/// TLS credentials, listening address, and transport options for a server.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ServerConfig {
+    /// DER certificates, starting with the server certificate.
     pub certificate_chain: Vec<Vec<u8>>,
+    /// DER private key for the server certificate.
     pub private_key: Vec<u8>,
+    /// Local IP address and UDP port. Port zero requests an available port.
     #[uniffi(default = "[::]:4433")]
     pub bind: String,
-    pub congestion_control: CongestionControl,
+    /// Congestion controller for new connections.
+    #[uniffi(default = None)]
+    pub congestion_control: Option<CongestionControl>,
+    /// Idle timeout in seconds, or None to impose no local timeout.
     #[uniffi(default = Some(30.0))]
     pub max_idle_timeout_secs: Option<f64>,
+    /// Interval between keep-alive probes in seconds, or None to disable them.
     #[uniffi(default = None)]
     pub keep_alive_interval_secs: Option<f64>,
 }
 
+/// A listening endpoint for incoming WebTransport requests.
 #[derive(uniffi::Object)]
 pub struct Server {
     inner: Arc<Mutex<web_transport_quinn::Server>>,
@@ -41,6 +43,7 @@ pub struct Server {
 
 #[uniffi::export]
 impl Server {
+    /// Bind the configured UDP address and start listening.
     #[uniffi::constructor]
     pub fn new(config: ServerConfig) -> Result<Arc<Self>, WebTransportError> {
         let addr: SocketAddr = config
@@ -68,7 +71,7 @@ impl Server {
                 .transpose()
                 .map_err(|_| WebTransportError::invalid("invalid keep_alive_interval_secs"))?,
         );
-        match config.congestion_control {
+        match config.congestion_control.unwrap_or_default() {
             CongestionControl::Default => {}
             CongestionControl::Throughput => {
                 transport.congestion_controller_factory(Arc::new(
@@ -84,14 +87,14 @@ impl Server {
         let transport_config = Arc::new(transport);
 
         let quic = web_transport_quinn::crypto::QuicServerConfig::try_from(tls)
-            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {e}")))?;
+            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {}", report(e))))?;
         let mut server_config = web_transport_quinn::crypto::server_config(Arc::new(quic))
-            .map_err(|e| WebTransportError::invalid(e.to_string()))?;
+            .map_err(|e| WebTransportError::invalid(report(e)))?;
         server_config.transport_config(transport_config.clone());
 
         let _guard = RUNTIME.enter();
         let endpoint_config = web_transport_quinn::crypto::endpoint_config()
-            .map_err(|e| WebTransportError::invalid(e.to_string()))?;
+            .map_err(|e| WebTransportError::invalid(report(e)))?;
         let socket = std::net::UdpSocket::bind(addr)
             .map_err(|e| WebTransportError::Io(format!("failed to bind: {e}")))?;
         let endpoint = quinn::Endpoint::new(
@@ -151,7 +154,7 @@ impl Server {
         let _ = handle.await;
     }
 
-    /// The local `(host, port)` the server is bound to.
+    /// Local IP address and UDP port the server is bound to.
     pub fn local_addr(&self) -> RemoteAddress {
         self.local_addr.clone()
     }
@@ -164,9 +167,9 @@ impl Server {
     ) -> Result<(), WebTransportError> {
         let tls = build_server_tls(certificate_chain, private_key)?;
         let quic = web_transport_quinn::crypto::QuicServerConfig::try_from(tls)
-            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {e}")))?;
+            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {}", report(e))))?;
         let mut server_config = web_transport_quinn::crypto::server_config(Arc::new(quic))
-            .map_err(|e| WebTransportError::invalid(e.to_string()))?;
+            .map_err(|e| WebTransportError::invalid(report(e)))?;
         server_config.transport_config(self.transport_config.clone());
         self.endpoint.set_server_config(Some(server_config));
         Ok(())
@@ -180,6 +183,7 @@ impl Drop for Server {
     }
 }
 
+/// An incoming CONNECT request that can be accepted or rejected once.
 #[derive(uniffi::Object)]
 pub struct SessionRequest {
     inner: tokio::sync::Mutex<Option<web_transport_quinn::Request>>,
@@ -188,7 +192,7 @@ pub struct SessionRequest {
 }
 
 impl SessionRequest {
-    pub fn new(request: web_transport_quinn::Request) -> Arc<Self> {
+    pub(crate) fn new(request: web_transport_quinn::Request) -> Arc<Self> {
         let url = request.url.to_string();
         let addr = request.conn().remote_address();
         Arc::new(Self {
@@ -209,7 +213,7 @@ impl SessionRequest {
         self.url.clone()
     }
 
-    /// The remote peer's `(host, port)`.
+    /// Client IP address and UDP port when the request arrived.
     pub fn remote_address(&self) -> RemoteAddress {
         self.remote_address.clone()
     }
@@ -251,7 +255,7 @@ impl SessionRequest {
         // Validate reserved fields and size before consuming the request.
         response
             .encode(&mut Vec::new())
-            .map_err(|e| WebTransportError::invalid(format!("invalid response: {e}")))?;
+            .map_err(|e| WebTransportError::invalid(format!("invalid response: {}", report(e))))?;
         let request = {
             let mut guard = self.inner.lock().await;
             if let (Some(protocol), Some(request)) = (&response.protocol, guard.as_ref()) {

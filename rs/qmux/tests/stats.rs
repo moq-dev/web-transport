@@ -9,8 +9,8 @@ async fn pair(version: Version) -> (Session, Session) {
     config.max_streams_bidi = 1;
     config.max_streams_uni = 1;
     let (a, b) = tokio::io::duplex(64 * 1024);
-    let a = Stream::new(a, version, config.max_record_size);
-    let b = Stream::new(b, version, config.max_record_size);
+    let a = Stream::new(a, version, config.max_record_size).unwrap();
+    let b = Stream::new(b, version, config.max_record_size).unwrap();
     let (a, b) = tokio::join!(
         Session::connect(a, config.clone()),
         Session::accept(b, config)
@@ -42,7 +42,7 @@ async fn occupancy_and_credit_are_distinct_from_handles_and_cumulative_limits() 
         })
         .await;
         uni.finish().unwrap();
-        assert_eq!(received.read_all().await.unwrap().as_ref(), b"one");
+        assert_eq!(received.read_all(3).await.unwrap().as_ref(), b"one");
         assert_eq!(client.stats().streams().unwrap().uni.open, 0);
         // Retaining the completed frontend does not keep a transport slot open.
         drop(received);
@@ -55,7 +55,7 @@ async fn occupancy_and_credit_are_distinct_from_handles_and_cumulative_limits() 
         next.write(b"two").await.unwrap();
         let mut received = server.accept_uni().await.unwrap();
         next.reset(7);
-        assert!(received.read_all().await.is_err());
+        assert!(received.read_all(3).await.is_err());
         assert_eq!(client.stats().streams().unwrap().uni.open, 0);
 
         let (mut send, mut recv) = client.open_bi().await.unwrap();
@@ -64,10 +64,10 @@ async fn occupancy_and_credit_are_distinct_from_handles_and_cumulative_limits() 
         assert_eq!(client.stats().streams().unwrap().bidi.open, 1);
         assert_eq!(server.stats().streams().unwrap().bidi.open, 0);
         send.finish().unwrap();
-        request.read_all().await.unwrap();
+        request.read_all(7).await.unwrap();
         assert_eq!(client.stats().streams().unwrap().bidi.open, 1);
         reply.finish().unwrap();
-        recv.read_all().await.unwrap();
+        recv.read_all(0).await.unwrap();
         assert_eq!(client.stats().streams().unwrap().bidi.open, 0);
         client.close(0, "done");
         assert_eq!(
@@ -78,9 +78,17 @@ async fn occupancy_and_credit_are_distinct_from_handles_and_cumulative_limits() 
     }
 }
 
+#[cfg(feature = "ws")]
 #[tokio::test(start_paused = true)]
 async fn legacy_format_does_not_invent_stream_credit() {
-    let (client, server) = pair(Version::WebTransport).await;
+    use qmux::ws::{tokio_tungstenite, Upgraded};
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    let (client, server) = tokio::join!(
+        tokio_tungstenite::client_async("ws://localhost/", a),
+        tokio_tungstenite::accept_async(b),
+    );
+    let client = Upgraded::new(client.unwrap().0).connect();
+    let server = Upgraded::new(server.unwrap()).accept();
     assert!(client.stats().streams().is_none());
     assert!(web_transport_trait::StatsUnavailable.streams().is_none());
     client.close(0, "done");

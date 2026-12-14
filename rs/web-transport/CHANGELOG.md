@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [**breaking**] Through both `quinn::generic` and `wasm::generic`, pass a byte limit to
+  `RecvStream::read_all` and handle `ReadAllError`. For native `quinn` re-exports,
+  deref requests, use `req.conn().remote_address()` and call inherent `stats()`.
+  See the backend changelogs for removed helper types and error variants.
+
+- Contextual errors now display only their own message. Follow `Error::source()`
+  to include the cause once in a full report.
+
 ## [0.9.6](https://github.com/moq-dev/web-transport/compare/web-transport-v0.9.5...web-transport-v0.9.6) - 2025-09-04
 
 ### Other

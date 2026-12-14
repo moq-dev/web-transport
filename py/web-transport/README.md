@@ -24,6 +24,9 @@ pip install web-transport-rs
 
 Requires Python 3.12+. Prebuilt wheels are available for Linux, macOS, and Windows.
 
+Both `Client` and `Server` use the transport default when `congestion_control` is
+omitted or set to `"default"`. Use `"throughput"` or `"low_latency"` to override it.
+
 ## Quick start: Echo server
 
 ```python

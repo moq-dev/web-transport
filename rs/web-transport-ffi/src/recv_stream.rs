@@ -1,7 +1,6 @@
 //! Incoming WebTransport stream wrapped for UniFFI.
 //!
-//! Mirrors `rs/web-transport-python/src/recv_stream.rs` — `stop()` interrupts
-//! an in-flight read and sends STOP_SENDING.
+//! Stopping the stream interrupts an in-flight read and sends STOP_SENDING.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -14,6 +13,7 @@ use crate::error::{
 };
 use crate::ffi::{spawn_abortable, RUNTIME};
 
+/// The readable direction of a WebTransport stream.
 #[derive(uniffi::Object)]
 pub struct RecvStream {
     inner: Arc<Mutex<web_transport_quinn::RecvStream>>,
@@ -23,7 +23,7 @@ pub struct RecvStream {
 }
 
 impl RecvStream {
-    pub fn new(stream: web_transport_quinn::RecvStream) -> Arc<Self> {
+    pub(crate) fn new(stream: web_transport_quinn::RecvStream) -> Arc<Self> {
         Arc::new(Self {
             inner: Arc::new(Mutex::new(stream)),
             cancel: CancellationToken::new(),

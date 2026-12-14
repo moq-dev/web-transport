@@ -6,15 +6,19 @@ use super::ConnectionError;
 /// An error when reading or writing to a stream.
 #[derive(Clone, Error, Debug)]
 pub enum StreamError {
-    #[error("connection error: {0}")]
+    /// The underlying QUIC connection failed.
+    #[error("connection error")]
     Connection(#[from] ConnectionError),
 
+    /// The peer sent RESET_STREAM with this QUIC error code.
     #[error("RESET_STREAM: {0}")]
     Reset(u64),
 
+    /// The peer sent STOP_SENDING with this QUIC error code.
     #[error("STOP_SENDING: {0}")]
     Stop(u64),
 
+    /// This stream direction is already closed.
     #[error("stream closed")]
     Closed,
 }

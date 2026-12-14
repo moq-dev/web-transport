@@ -49,15 +49,18 @@ async fn serve(cert: &Cert, alpns: &[&str]) -> (SocketAddr, JoinHandle<Result<Se
 }
 
 /// A client trusting only `cert`.
-fn client(cert: &Cert) -> tls::Client {
+fn client_config(cert: &Cert) -> rustls::ClientConfig {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(cert.der.clone()).unwrap();
-    let config = rustls::ClientConfig::builder_with_provider(provider())
+    rustls::ClientConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots)
-        .with_no_client_auth();
-    tls::Client::new(Arc::new(config))
+        .with_no_client_auth()
+}
+
+fn client(cert: &Cert) -> tls::Client {
+    tls::Client::new(Arc::new(client_config(cert)))
 }
 
 /// Data crosses in both directions, so both ends framed records the same way.
@@ -66,13 +69,13 @@ async fn round_trip(client: &Session, server: &Session) {
     send.write(b"ping").await.unwrap();
     send.finish().unwrap();
     let mut recv = server.accept_uni().await.unwrap();
-    assert_eq!(recv.read_all().await.unwrap().as_ref(), b"ping");
+    assert_eq!(recv.read_all(4).await.unwrap().as_ref(), b"ping");
 
     let mut send = server.open_uni().await.unwrap();
     send.write(b"pong").await.unwrap();
     send.finish().unwrap();
     let mut recv = client.accept_uni().await.unwrap();
-    assert_eq!(recv.read_all().await.unwrap().as_ref(), b"pong");
+    assert_eq!(recv.read_all(4).await.unwrap().as_ref(), b"pong");
 }
 
 /// A prefixed ALPN carries both the version and the application protocol.
@@ -177,4 +180,40 @@ async fn invalid_server_name_is_rejected() {
         .expect("accepted an invalid server name");
     assert!(matches!(err, Error::InvalidServerName), "{err:?}");
     server.abort();
+}
+
+#[tokio::test]
+async fn legacy_alpn_is_not_offered() {
+    let cert = cert();
+    let (addr, server) = serve(&cert, &["webtransport", "qmux-02"]).await;
+    let client = client(&cert).connect(addr, "localhost").await.unwrap();
+    let server = server.await.unwrap().unwrap();
+    round_trip(&client, &server).await;
+}
+
+#[tokio::test]
+async fn missing_alpn_is_rejected_on_both_ends() {
+    let cert = cert();
+    let (addr, server) = serve(&cert, &[]).await;
+    let client = client(&cert).connect(addr, "localhost").await;
+    for result in [client, server.await.unwrap()] {
+        assert!(matches!(result, Err(Error::InvalidProtocol(name)) if name == "<none>"));
+    }
+}
+
+#[tokio::test]
+async fn server_rejects_negotiated_legacy_alpn() {
+    let cert = cert();
+    let (addr, server) = serve(&cert, &["webtransport"]).await;
+    let mut config = client_config(&cert);
+    config.alpn_protocols = vec![b"webtransport".to_vec()];
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    let socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let _client = connector
+        .connect("localhost".try_into().unwrap(), socket)
+        .await
+        .unwrap();
+    assert!(
+        matches!(server.await.unwrap(), Err(Error::InvalidProtocol(name)) if name == "webtransport")
+    );
 }

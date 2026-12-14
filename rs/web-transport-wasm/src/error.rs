@@ -11,10 +11,16 @@ pub enum Error {
     /// `source` member of the constructor's dictionary is ignored and the result is
     /// always a stream error.
     #[error("webtransport session error: code={code} reason={reason:?}")]
-    Session { code: u32, reason: String },
+    Session {
+        /// Application close code.
+        code: u32,
+        /// Close reason supplied by the application.
+        reason: String,
+    },
 
     // `WebTransportError` is a `DOMException`, so its message is the reason the peer
     // sent. Printing the JS object instead would bury that in a handle dump.
+    /// The browser reported a stream failure.
     #[error("webtransport stream error: {}", .0.message())]
     Stream(web_sys::WebTransportError),
 
@@ -24,6 +30,7 @@ pub enum Error {
     #[error("stream is closed")]
     Closed,
 
+    /// A JavaScript failure without a recognized WebTransport error code.
     #[error("unknown error: {0:?}")]
     Unknown(JsValue),
 }

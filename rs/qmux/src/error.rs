@@ -6,12 +6,15 @@ use web_transport_proto::{VarInt, VarIntBoundsExceeded, VarIntUnexpectedEnd};
 #[derive(Debug, thiserror::Error, Clone)]
 #[non_exhaustive]
 pub enum Error {
+    /// The frame type is unknown or unsupported.
     #[error("invalid frame type: {0}")]
     InvalidFrameType(u64),
 
+    /// The stream identifier is invalid for this operation.
     #[error("invalid stream id")]
     InvalidStreamId,
 
+    /// The stream direction is already closed.
     #[error("stream closed")]
     StreamClosed,
 
@@ -19,24 +22,38 @@ pub enum Error {
     /// close carrying an application code and reason. Surfaced as a clean session
     /// error (see [`session_error`](web_transport_trait::Error::session_error)).
     #[error("connection closed: {code}: {reason}")]
-    ConnectionClosed { code: VarInt, reason: String },
+    ConnectionClosed {
+        /// Application error code supplied by the peer.
+        code: VarInt,
+        /// Reason supplied by the peer.
+        reason: String,
+    },
 
     /// The peer sent a CONNECTION_CLOSE (0x1c): it detected a protocol violation
     /// or transport error. Abnormal — unlike [`ConnectionClosed`](Self::ConnectionClosed)
     /// it does *not* surface as a clean application close, mirroring how a QUIC
     /// transport CONNECTION_CLOSE rejects rather than gracefully ending a session.
     #[error("connection reset: {code}: {reason}")]
-    ConnectionReset { code: VarInt, reason: String },
+    ConnectionReset {
+        /// Transport error code supplied by the peer.
+        code: VarInt,
+        /// Reason supplied by the peer.
+        reason: String,
+    },
 
+    /// The peer reset the sending side with this code.
     #[error("stream reset: {0}")]
     StreamReset(VarInt),
 
+    /// The peer requested that we stop sending with this code.
     #[error("stream stop: {0}")]
     StreamStop(VarInt),
 
+    /// A frame exceeds the allowed size.
     #[error("frame too large")]
     FrameTooLarge,
 
+    /// Data exceeded the available stream or connection credit.
     #[error("flow control error")]
     FlowControlError,
 
@@ -58,24 +75,31 @@ pub enum Error {
     #[error("transport parameter error")]
     TransportParameter,
 
+    /// The stream count exceeds the negotiated limit.
     #[error("stream limit exceeded")]
     StreamLimitExceeded,
 
+    /// A transport parameter with this identifier appeared more than once.
     #[error("duplicate transport parameter: 0x{0:02x}")]
     DuplicateParam(u64),
 
+    /// The input ended before the frame was complete.
     #[error("short frame")]
     Short,
 
+    /// The underlying connection is closed.
     #[error("connection closed")]
     Closed,
 
+    /// The connection exceeded its idle timeout.
     #[error("idle timeout")]
     IdleTimeout,
 
+    /// The peer did not send transport parameters before the handshake deadline.
     #[error("handshake timeout: peer never sent transport parameters")]
     HandshakeTimeout,
 
+    /// The application protocol is not a valid token.
     #[error("invalid protocol token: {0:?}")]
     InvalidProtocol(String),
 
@@ -85,6 +109,7 @@ pub enum Error {
     #[error("unexpected application_protocols parameter (in-band negotiation not enabled)")]
     UnexpectedProtocols,
 
+    /// The supplied host is not a valid server name.
     #[error("invalid server name")]
     InvalidServerName,
 
@@ -99,13 +124,16 @@ pub enum Error {
     // Foreign error sources aren't `Clone`, but `Error` must be (the session
     // fans one terminal error out to every waiter). `Arc` bridges the two while
     // keeping the original error — source chain and all — instead of a string.
+    /// The underlying byte transport failed.
     #[error(transparent)]
     Io(Arc<std::io::Error>),
 
+    /// The WebSocket handshake or transport failed.
     #[cfg(feature = "ws")]
     #[error(transparent)]
     WebSocket(Arc<tokio_tungstenite::tungstenite::Error>),
 
+    /// This session does not support datagrams.
     #[error("datagrams not supported")]
     DatagramsUnsupported,
 }

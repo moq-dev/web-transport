@@ -4,6 +4,7 @@ import com.sun.jna.Native
 import com.sun.jna.Platform
 import java.io.File
 import java.net.JarURLConnection
+import java.security.MessageDigest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -23,6 +24,14 @@ import uniffi.web_transport.UniffiLib
 
 class ArtifactSmokeTest {
     @Test
+    fun explicitCongestionControl() = runBlocking {
+        Client(ClientConfig(congestionControl = CongestionControl.THROUGHPUT)).use { client ->
+            client.close(0uL, "test complete")
+            client.waitClosed()
+        }
+    }
+
+    @Test
     fun packagedClientServerLifecycle() = runBlocking {
         withTimeout(30_000) {
             val artifact = File(Client::class.java.protectionDomain.codeSource.location.toURI())
@@ -35,10 +44,11 @@ class ArtifactSmokeTest {
             assertEquals("jar", resource.protocol, "Native resource must be packaged in the JAR")
             assertEquals(artifact.toURI(), (resource.openConnection() as JarURLConnection).jarFileURL.toURI())
 
-            Client(ClientConfig(
-                noCertVerification = true,
-                congestionControl = CongestionControl.DEFAULT,
-            )).use { client ->
+            val leaf = File(requireNotNull(System.getenv("WEB_TRANSPORT_TEST_CERT")) {
+                "Missing WEB_TRANSPORT_TEST_CERT; run just test-kotlin to generate test credentials"
+            }).readBytes()
+            val pin = MessageDigest.getInstance("SHA-256").digest(leaf)
+            Client(ClientConfig(serverCertificateHashes = listOf(pin))).use { client ->
                 // UniFFI has now loaded the library. Require JNA's extracted resource path.
                 val loaded = Native.getNativeLibrary(UniffiLib::class.java).file
                 assertEquals(File(System.getProperty("jna.tmpdir")).canonicalFile, loaded.canonicalFile.parentFile)
@@ -46,14 +56,11 @@ class ArtifactSmokeTest {
 
                 try {
                     Server(ServerConfig(
-                        certificateChain = listOf(File(requireNotNull(System.getenv("WEB_TRANSPORT_TEST_CERT")) {
-                            "Missing WEB_TRANSPORT_TEST_CERT; run just test-kotlin to generate test credentials"
-                        }).readBytes()),
+                        certificateChain = listOf(leaf),
                         privateKey = File(requireNotNull(System.getenv("WEB_TRANSPORT_TEST_KEY")) {
                             "Missing WEB_TRANSPORT_TEST_KEY; run just test-kotlin to generate test credentials"
                         }).readBytes(),
                         bind = "127.0.0.1:0",
-                        congestionControl = CongestionControl.DEFAULT,
                     )).use { server ->
                         try {
                             val url = "https://127.0.0.1:${server.localAddr().port}/kotlin-smoke"

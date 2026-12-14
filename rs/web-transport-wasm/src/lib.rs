@@ -27,6 +27,8 @@
 //! `rustdocflags` is separate because rustdoc does not inherit `rustflags`; without it
 //! `cargo doc` and doctests fail even though `cargo build` succeeds.
 
+#![warn(missing_docs)]
+
 #[cfg(not(web_sys_unstable_apis))]
 compile_error!(
     "web-transport-wasm requires `--cfg=web_sys_unstable_apis` because web-sys gates the \

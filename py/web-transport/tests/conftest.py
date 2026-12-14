@@ -19,11 +19,12 @@ def pytest_sessionstart(session):
     if not session.config.getoption("--installed-wheel"):
         return
     dist = distribution("web-transport-rs")
+    prefix = Path(sys.prefix).resolve()
     installed = {Path(dist.locate_file(file)).resolve() for file in dist.files or []}
     for name, module in tuple(sys.modules.items()):
         if name == "web_transport" or name.startswith("web_transport."):
             path = Path(module.__file__).resolve()
-            if path not in installed or not path.is_relative_to(sys.prefix):
+            if path not in installed or not path.is_relative_to(prefix):
                 raise pytest.UsageError(
                     f"{name} loaded outside installed wheel: {path}"
                 )

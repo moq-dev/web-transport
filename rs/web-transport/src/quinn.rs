@@ -15,6 +15,7 @@ pub struct ClientBuilder {
 }
 
 impl ClientBuilder {
+    /// Start with the default Quinn client options.
     pub fn new() -> Self {
         Self::default()
     }
@@ -369,20 +370,25 @@ impl RecvStream {
 /// TODO This interface is currently not generic.
 #[derive(Debug, thiserror::Error, Clone)]
 pub enum Error {
-    #[error("session error: {0}")]
+    /// An operation on an established session failed.
+    #[error("session error")]
     Session(#[from] quinn::SessionError),
 
-    #[error("server error: {0}")]
+    /// The server could not establish or respond to a session request.
+    #[error("server error")]
     Server(#[from] quinn::ServerError),
 
-    #[error("client error: {0}")]
+    /// Client configuration or connection setup failed.
+    #[error("client error")]
     Client(#[from] quinn::ClientError),
 
-    #[error("write error: {0}")]
-    Write(quinn::WriteError),
+    /// Writing to a stream failed.
+    #[error("write error")]
+    Write(#[source] quinn::WriteError),
 
-    #[error("read error: {0}")]
-    Read(quinn::ReadError),
+    /// Reading from a stream failed.
+    #[error("read error")]
+    Read(#[source] quinn::ReadError),
 }
 
 impl From<quinn::WriteError> for Error {

@@ -818,6 +818,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbeam-epoch"
+version = "0.9.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2629,11 +2638,13 @@ dependencies = [
 
 [[package]]
 name = "kio"
-version = "0.6.4"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18e98fd8a19fa1eea91cb422c970b27be82e941dfc51ecae704dd97bd315874d"
+checksum = "c828e024a01b76b06d2e6daa99e87800831a3fd03a0a2ebbf98fcd5da9ffebb3"
 dependencies = [
- "loom",
+ "crossbeam-epoch",
+ "libc",
+ "rand 0.10.5",
  "smallvec",
 ]
 
@@ -6045,6 +6056,7 @@ dependencies = [
 name = "web-transport-ffi"
 version = "0.3.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "http",
  "jni 0.22.4",
@@ -6068,6 +6080,7 @@ dependencies = [
 name = "web-transport-iroh"
 version = "0.9.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "http",
  "iroh",

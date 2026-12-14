@@ -6,16 +6,19 @@ use std::time::Duration;
 use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::CertificateDer;
 
-use crate::error::{map_client_error, WebTransportError};
+use crate::error::{map_client_error, report, WebTransportError};
 use crate::ffi::RUNTIME;
 use crate::session::Session;
 
 /// Congestion control algorithm exposed via UniFFI.
 #[derive(Debug, Clone, Copy, Default, uniffi::Enum)]
 pub enum CongestionControl {
+    /// Use Quinn's default congestion controller.
     #[default]
     Default,
+    /// Use CUBIC to favor throughput.
     Throughput,
+    /// Use BBR to favor low latency.
     LowLatency,
 }
 
@@ -25,13 +28,19 @@ pub enum CongestionControl {
 /// `no_cert_verification` are mutually exclusive.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ClientConfig {
+    /// Accepted SHA-256 fingerprints of the DER server certificate, or None for platform trust.
     #[uniffi(default = None)]
     pub server_certificate_hashes: Option<Vec<Vec<u8>>>,
+    /// Skip server certificate verification. Unsafe outside tests.
     #[uniffi(default = false)]
     pub no_cert_verification: bool,
-    pub congestion_control: CongestionControl,
+    /// Congestion controller for new connections.
+    #[uniffi(default = None)]
+    pub congestion_control: Option<CongestionControl>,
+    /// Idle timeout in seconds, or None to impose no local timeout.
     #[uniffi(default = Some(30.0))]
     pub max_idle_timeout_secs: Option<f64>,
+    /// Interval between keep-alive probes in seconds, or None to disable them.
     #[uniffi(default = None)]
     pub keep_alive_interval_secs: Option<f64>,
 }
@@ -41,13 +50,14 @@ impl Default for ClientConfig {
         Self {
             server_certificate_hashes: None,
             no_cert_verification: false,
-            congestion_control: CongestionControl::Default,
+            congestion_control: None,
             max_idle_timeout_secs: Some(30.0),
             keep_alive_interval_secs: None,
         }
     }
 }
 
+/// A reusable endpoint for opening outgoing WebTransport sessions.
 #[derive(uniffi::Object)]
 pub struct Client {
     inner: web_transport_quinn::Client,
@@ -114,7 +124,7 @@ impl Client {
                 .transpose()
                 .map_err(|_| WebTransportError::invalid("invalid keep_alive_interval_secs"))?,
         );
-        match config.congestion_control {
+        match config.congestion_control.unwrap_or_default() {
             CongestionControl::Default => {}
             CongestionControl::Throughput => {
                 transport.congestion_controller_factory(Arc::new(
@@ -129,7 +139,7 @@ impl Client {
         }
 
         let quic_config = web_transport_quinn::crypto::QuicClientConfig::try_from(tls_config)
-            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {e}")))?;
+            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {}", report(e))))?;
         let mut client_config = quinn::ClientConfig::new(Arc::new(quic_config));
         client_config.transport_config(transport.into());
 

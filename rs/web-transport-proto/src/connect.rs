@@ -15,21 +15,27 @@ pub(crate) const MAX_FIELD_SECTION_SIZE: u64 = 16 * 1024;
 #[derive(Error, Debug, Clone)]
 #[non_exhaustive]
 pub enum ConnectError {
+    /// The input ended before the HEADERS frame was complete.
     #[error("unexpected end of input")]
     UnexpectedEnd,
 
+    /// QPACK could not decode the field section.
     #[error("qpack error")]
     QpackError(#[from] qpack::DecodeError),
 
+    /// A frame other than HEADERS appeared where CONNECT headers were expected.
     #[error("unexpected frame {0:?}")]
     UnexpectedFrame(Frame),
 
+    /// The method is not a valid HTTP method token.
     #[error("invalid method")]
     InvalidMethod,
 
+    /// The request pseudo-headers do not form a valid URL.
     #[error("invalid url")]
     InvalidUrl(#[from] url::ParseError),
 
+    /// The response status is not a valid HTTP status code.
     #[error("invalid status")]
     InvalidStatus,
 
@@ -37,27 +43,35 @@ pub enum ConnectError {
     #[error("missing status")]
     MissingStatus,
 
+    /// The request method was absent or was not CONNECT.
     #[error("expected connect, got: {0:?}")]
     WrongMethod(Option<http::method::Method>),
 
+    /// The request scheme was absent or was not HTTPS.
     #[error("expected https, got: {0:?}")]
     WrongScheme(Option<String>),
 
+    /// The request lacks an authority.
     #[error("expected authority header")]
     WrongAuthority,
 
-    #[error("expected webtransport, got: {0:?}")]
+    /// The extended CONNECT protocol is absent or unsupported.
+    #[error("expected webtransport or webtransport-h3, got: {0:?}")]
     WrongProtocol(Option<String>),
 
+    /// The request lacks a path.
     #[error("expected path header")]
     WrongPath,
 
+    /// An application protocol negotiation field is malformed.
     #[error("invalid protocol header")]
     InvalidProtocol,
 
-    #[error("structured field error: {0}")]
-    StructuredFieldError(Arc<sfv::Error>),
+    /// A structured HTTP field could not be processed.
+    #[error("structured field error")]
+    StructuredFieldError(#[source] Arc<sfv::Error>),
 
+    /// A frame exceeds the permitted payload size.
     #[error("frame too large")]
     FrameTooLarge,
 
@@ -69,12 +83,15 @@ pub enum ConnectError {
     #[error("invalid pseudo-header")]
     InvalidPseudoHeader,
 
-    #[error("io error: {0}")]
-    Io(Arc<std::io::Error>),
+    /// Reading or writing the CONNECT stream failed.
+    #[error("io error")]
+    Io(#[source] Arc<std::io::Error>),
 
+    /// A header value is invalid or contains unsupported bytes.
     #[error("invalid http header value")]
     InvalidHttpHeaderValue,
 
+    /// A header name is malformed or contains uppercase letters.
     #[error("invalid http header name")]
     InvalidHttpHeaderName,
 
@@ -127,37 +144,56 @@ pub struct ConnectRequest {
     /// Non-ASCII values, including valid UTF-8, are rejected with
     /// [`ConnectError::InvalidHttpHeaderValue`] when decoding and encoding.
     pub headers: http::HeaderMap,
+
+    protocol: &'static str,
 }
 
 impl ConnectRequest {
+    /// Create a request with no additional headers or application protocols.
     pub fn new(url: impl Into<Url>) -> Self {
         Self {
+            protocol: "webtransport",
             url: url.into(),
             protocols: Vec::new(),
             headers: http::HeaderMap::new(),
         }
     }
 
+    /// Select the extended CONNECT token from the server's HTTP/3 SETTINGS.
+    pub fn with_peer_settings(mut self, settings: &crate::Settings) -> Self {
+        self.protocol = if settings.wt_enabled() {
+            "webtransport-h3"
+        } else {
+            "webtransport"
+        };
+        self
+    }
+
+    /// Append one application protocol to the offer.
     pub fn with_protocol(mut self, protocol: impl Into<String>) -> Self {
         self.protocols.push(protocol.into());
         self
     }
 
+    /// Append application protocols in preference order.
     pub fn with_protocols(mut self, protocols: impl IntoIterator<Item = String>) -> Self {
         self.protocols.extend(protocols);
         self
     }
 
+    /// Append a header, retaining previous values with the same name.
     pub fn with_header(mut self, name: http::HeaderName, value: http::HeaderValue) -> Self {
         self.headers.append(name, value);
         self
     }
 
+    /// Merge headers, replacing existing values for names in the supplied map.
     pub fn with_headers(mut self, headers: http::HeaderMap) -> Self {
         self.headers.extend(headers);
         self
     }
 
+    /// Decode and validate a CONNECT request from an HTTP/3 HEADERS frame.
     pub fn decode<B: Buf>(buf: &mut B) -> Result<Self, ConnectError> {
         let mut data = decode_headers_frame(buf)?;
         Self::decode_headers(&mut data)
@@ -208,10 +244,11 @@ impl ConnectRequest {
             o => return Err(ConnectError::WrongMethod(o)),
         };
 
-        let protocol = headers.get(":protocol");
-        if protocol != Some("webtransport") {
-            return Err(ConnectError::WrongProtocol(protocol.map(|s| s.to_string())));
-        }
+        let protocol = match headers.get(":protocol") {
+            Some("webtransport") => "webtransport",
+            Some("webtransport-h3") => "webtransport-h3",
+            other => return Err(ConnectError::WrongProtocol(other.map(str::to_owned))),
+        };
 
         // Structured lists combine all field lines before parsing (RFC 8941 §4.2).
         let protocols = headers
@@ -251,6 +288,7 @@ impl ConnectRequest {
         Ok(Self {
             url,
             protocols,
+            protocol,
             headers: raw_headers,
         })
     }
@@ -261,6 +299,7 @@ impl ConnectRequest {
         Self::decode_headers(&mut buf.as_slice())
     }
 
+    /// Append the request as a QPACK-encoded HEADERS frame.
     pub fn encode<B: BufMut>(&self, buf: &mut B) -> Result<(), ConnectError> {
         self.frame()?.encode(buf);
         Ok(())
@@ -286,7 +325,7 @@ impl ConnectRequest {
             None => self.url.path().to_string(),
         };
         headers.append(":path", &path_and_query);
-        headers.append(":protocol", "webtransport");
+        headers.append(":protocol", self.protocol);
 
         if !self.protocols.is_empty() {
             let encoded = protocol_negotiation::encode_list(&self.protocols)?;
@@ -296,6 +335,7 @@ impl ConnectRequest {
         HeadersFrame::new(headers)
     }
 
+    /// Write the complete request HEADERS frame to the stream.
     pub async fn write<S: AsyncWrite + Unpin>(&self, stream: &mut S) -> Result<(), ConnectError> {
         self.frame()?.write(stream).await
     }
@@ -303,11 +343,7 @@ impl ConnectRequest {
 
 impl From<Url> for ConnectRequest {
     fn from(url: Url) -> Self {
-        Self {
-            url,
-            protocols: Vec::new(),
-            headers: http::HeaderMap::new(),
-        }
+        Self::new(url)
     }
 }
 

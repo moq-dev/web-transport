@@ -23,6 +23,8 @@
 //! If you want to support HTTP/3 on the same host/port, you should use another crate (ex. `h3-webtransport`).
 //! If you want to support multiple WebTransport sessions over the same QUIC connection... you should just dial a new QUIC connection instead.
 
+#![warn(missing_docs)]
+
 pub mod ez;
 pub mod h3;
 
@@ -49,8 +51,7 @@ pub use ez::{
 pub use http;
 pub use web_transport_proto as proto;
 
-/// Re-export kio, whose [`Waiter`](kio::Waiter) is how a caller of [`SessionAccept`]'s
-/// poll methods holds its place in the accept queue.
+/// Supplies the waiter used by [`ez::Connection::poll_accept_uni`].
 pub use kio;
 
 /// The ALPN used for WebTransport over HTTP/3.

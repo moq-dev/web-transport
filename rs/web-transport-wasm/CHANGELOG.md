@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [**breaking**] Pass a byte limit to `generic::RecvStream::read_all` and handle
+  `generic::ReadAllError::{TooLong, Read}`.
+
 ## [0.5.2](https://github.com/moq-dev/web-transport/compare/web-transport-wasm-v0.5.1...web-transport-wasm-v0.5.2) - 2025-09-03
 
 ### Other

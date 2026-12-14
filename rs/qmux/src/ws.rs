@@ -79,6 +79,7 @@ where
         + Send
         + 'static,
 {
+    /// Start configuring a session over an already upgraded WebSocket.
     pub fn new(ws: T) -> Self {
         Self {
             ws,
@@ -167,7 +168,7 @@ where
 /// version, in order; an empty `versions` slice expands to every QMux draft
 /// this crate knows about. Add multiple entries to negotiate across drafts in
 /// a single handshake; the wire-format version comes from the negotiated
-/// subprotocol. By default the bare version ALPNs ([`ALPNS`](crate::ALPNS))
+/// subprotocol. By default the bare version ALPNs ([`Version::ALL`](crate::Version::ALL))
 /// are also offered for peers that don't pin an app protocol; call
 /// [`Client::require_protocol`] to offer only the configured pairs.
 #[derive(Default, Clone)]
@@ -182,6 +183,7 @@ pub struct Client {
 }
 
 impl Client {
+    /// Create a client with the default WebSocket negotiation settings.
     pub fn new() -> Self {
         Self::default()
     }
@@ -211,7 +213,7 @@ impl Client {
     }
 
     /// Offer only the prefixed `(alpn, version)` pairs, suppressing the bare
-    /// version ALPNs ([`ALPNS`](crate::ALPNS)) that are offered by default.
+    /// version ALPNs ([`Version::ALL`](crate::Version::ALL)) that are offered by default.
     /// Use this when the peer must commit to one of the application protocols
     /// you've configured.
     pub fn require_protocol(mut self) -> Self {
@@ -277,7 +279,7 @@ impl Client {
             .protocols
             .iter()
             .map(|(a, vs)| (a.as_str(), vs.as_slice()));
-        let protocol_value = alpn::build(entries, self.require_protocol)?.join(", ");
+        let protocol_value = alpn::build(entries, self.require_protocol, Version::ALL)?.join(", ");
 
         request.headers_mut().insert(
             http::header::SEC_WEBSOCKET_PROTOCOL,
@@ -342,7 +344,7 @@ impl Client {
 /// permutation against the client's offered `Sec-WebSocket-Protocol` in
 /// declaration order. An empty `versions` slice expands to every QMux draft
 /// this crate knows about. By default bare version ALPNs
-/// ([`ALPNS`](crate::ALPNS)) are also accepted for peers that don't pin an app
+/// ([`Version::ALL`](crate::Version::ALL)) are also accepted for peers that don't pin an app
 /// protocol; call [`Server::require_protocol`] to accept only the configured
 /// pairs.
 #[derive(Default, Clone)]
@@ -355,6 +357,7 @@ pub struct Server {
 }
 
 impl Server {
+    /// Create a server with the default WebSocket negotiation settings.
     pub fn new() -> Self {
         Self::default()
     }
@@ -384,7 +387,7 @@ impl Server {
     }
 
     /// Accept only the configured prefixed pairs, rejecting clients that offer
-    /// just a bare version ALPN ([`ALPNS`](crate::ALPNS)) with no application
+    /// just a bare version ALPN ([`Version::ALL`](crate::Version::ALL)) with no application
     /// protocol. By default those bare ALPNs are accepted, yielding a session
     /// with `Config::protocol == None` and the wire-format version
     /// implied by the ALPN.
@@ -449,7 +452,7 @@ impl Server {
             .protocols
             .iter()
             .map(|(a, vs)| (a.as_str(), vs.as_slice()));
-        let supported = alpn::build(entries, self.require_protocol)?;
+        let supported = alpn::build(entries, self.require_protocol, Version::ALL)?;
 
         let callback = move |req: &server::Request,
                              mut response: server::Response|
@@ -795,7 +798,7 @@ mod record_size_tests {
                     send.finish().unwrap();
                     let mut recv = session.accept_uni().await.unwrap();
                     assert_eq!(
-                        recv.read_all().await.unwrap(),
+                        recv.read_all(10).await.unwrap(),
                         Bytes::from_static(b"bare frame")
                     );
                     session.close(0, "done");

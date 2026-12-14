@@ -4,6 +4,13 @@
 
 ### Changed
 
+- Move stream acceptance to kio 0.7. No caller changes are required.
+
+- [**breaking**] Remove `UnexpectedEnd` arms on client, server, settings and connect
+  errors. Pass a byte limit to `generic::RecvStream::read_all` and handle
+  `generic::ReadAllError`.
+
+- Capsule error messages include the underlying cause.
 - [**breaking**] `SendStream::stopped()` now returns `StoppedError` on failure and
   `RecvStream::received_reset()` returns `ResetError`. Match `SessionError(err)` for
   session failures and `InvalidCode(raw)` for invalid peer codes. The receive

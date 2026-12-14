@@ -6,6 +6,9 @@ For an ergonomic Python API (async context managers, legacy exception hierarchy)
 
 See the [package and backend selection guide](../../PACKAGE-SELECTION.md) for alternatives and integration boundaries.
 
+Omitting `congestion_control` in `ClientConfig` or `ServerConfig` selects the
+transport default, as does an explicit `CongestionControl::Default`.
+
 Clients lazily share one socket per destination address family: IPv4 uses
 `0.0.0.0:0`, IPv6 uses IPv6-only `[::]:0`, and IPv4-mapped IPv6 uses IPv4.
 Socket setup errors are returned by `connect`. `close` and final client drop
@@ -48,15 +51,20 @@ Keep the Session object alive while using its streams. Streams do not retain the
 
 ## Building
 
-```bash
-# Generate language bindings for the current target:
-./build.sh --bindings-only
+Run these commands from `rs/web-transport-ffi` with Rust and `jq` installed.
 
-# Cross-compile native libs for a specific target:
-./build.sh --target aarch64-apple-ios --version 0.1.0
+```bash
+# On x86-64 Linux, build once and generate Kotlin and Swift bindings.
+./build.sh --target x86_64-unknown-linux-gnu
+./build.sh --bindings-from dist/x86_64-unknown-linux-gnu/libweb_transport_ffi.so
+
+# On macOS with Xcode and the iOS Rust target installed, build for iOS.
+./build.sh --target aarch64-apple-ios
 ```
 
-Artifacts land in `dist/`.
+Native libraries land in `dist/<target>/` and generated sources in
+`dist/bindings/kotlin/` and `dist/bindings/swift/`. Maturin generates the
+Python bindings when building the wheel.
 
 ## Rejection diagnostics
 

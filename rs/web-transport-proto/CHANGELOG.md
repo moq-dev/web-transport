@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [**breaking**] Use `Http3CapsuleReader` for DATA frames or `Capsule::decode` and
+  `encode` for buffers instead of raw `read` and `write`. Match `Capsule::Unknown`
+  instead of `CapsuleError::UnknownType`. Use `VarInt::read` for required
+  values and skip unknown stream types without `StreamUni::is_grease`.
+
+- Contextual errors now display only their own message. Follow `Error::source()`
+  to include the cause once in a full report.
+
 ## [0.2.7](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.2.6...web-transport-proto-v0.2.7) - 2025-09-03
 
 ### Other

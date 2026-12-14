@@ -3,7 +3,7 @@
 //! Provides QUIC-style multiplexed streams over TCP, Unix domain sockets, TLS,
 //! and WebSocket.
 //! Speaks draft-02 by default, negotiating down to draft-01 or draft-00, with
-//! backwards compatibility for the legacy `webtransport` wire format.
+//! backwards compatibility for the legacy `webtransport` wire format on WebSocket.
 //!
 //! # Layout
 //!
@@ -27,6 +27,8 @@
 //! byte stream in [`transport::Stream`], or implement
 //! [`transport::Transport`] yourself, and pass it to [`Session::connect`] /
 //! [`Session::accept`].
+
+#![warn(missing_docs)]
 
 // ALPN/subprotocol negotiation is only used by the TLS and WebSocket transports.
 #[cfg(any(feature = "tls", feature = "ws"))]
@@ -65,6 +67,8 @@ pub mod ws;
 
 use proto::*;
 
+// Keep transport-specific types in their modules so names like ws::Client and
+// tls::Client do not collide at the crate root.
 pub use config::{Config, Protocol};
 pub use error::Error;
 pub use proto::Version;
@@ -72,16 +76,7 @@ pub use session::{RecvStream, SendStream, Session};
 #[cfg(unix)]
 pub use socket::TcpStats;
 pub use socket::{SharedSocketStats, SocketStats};
-pub use stream::{StreamDir, StreamId};
-// Transport-specific types are deliberately *not* re-exported here; they stay
-// behind their module path (`transport::Transport`, `ws::Client`, `tls::Client`,
-// ...) so that names shared across transports don't collide at the crate root.
-
-/// All supported ALPN identifiers, in preference order.
-///
-/// Use this when configuring TLS to advertise QMux support.
-/// For version-specific ALPNs, use [`Version::alpn()`].
-pub const ALPNS: &[&str] = &["qmux-02", "qmux-01", "qmux-00", "webtransport"];
+pub(crate) use stream::{StreamDir, StreamId};
 
 // Compile the README examples as doctests so they track the API.
 #[cfg(all(doctest, feature = "tcp"))]

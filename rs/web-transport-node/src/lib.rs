@@ -1,3 +1,7 @@
+//! Native Node.js bindings for WebTransport sessions and streams over Quinn.
+
+#![warn(missing_docs)]
+
 use std::sync::Arc;
 
 use napi::bindgen_prelude::*;
@@ -5,6 +9,7 @@ use napi_derive::napi;
 
 use rustls_pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use tokio::sync::{watch, Mutex};
+use web_transport_quinn::quinn;
 
 // Teardown safety: every `#[napi] async fn` below runs on napi-rs's global tokio
 // runtime. On `process.exit()` napi tears that runtime down with
@@ -23,8 +28,8 @@ use tokio::sync::{watch, Mutex};
 // crash.
 
 /// Convert an error into a JavaScript error carrying its message.
-fn reason(err: impl std::fmt::Display) -> Error {
-    Error::from_reason(err.to_string())
+fn reason(err: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::from_reason(format!("{:#}", anyhow::Error::new(err)))
 }
 
 fn session_error_to_close_info(
@@ -49,8 +54,8 @@ fn session_error_to_close_info(
         }
         web_transport_quinn::SessionError::ConnectionError(
             web_transport_quinn::quinn::ConnectionError::LocallyClosed,
-        ) => local.ok_or_else(|| reason(err)),
-        other => Err(reason(other)),
+        ) => local.ok_or_else(|| reason(err.clone())),
+        other => Err(reason(other.clone())),
     }
 }
 
@@ -66,10 +71,12 @@ pub enum NapiErrorSource {
 /// A stream failure carrying the fields of W3C `WebTransportError`.
 #[napi(object)]
 pub struct NapiStreamError {
+    /// Whether the failure affects one stream or the whole session.
     pub source: NapiErrorSource,
     /// The peer's RESET_STREAM or STOP_SENDING code, or null for a session failure or a code
     /// outside the WebTransport range.
     pub stream_error_code: Option<u32>,
+    /// Diagnostic text for the JavaScript error.
     pub message: String,
 }
 
@@ -82,11 +89,11 @@ impl NapiStreamError {
         }
     }
 
-    fn session(err: &web_transport_quinn::SessionError) -> Self {
+    fn session(err: web_transport_quinn::SessionError) -> Self {
         Self {
             source: NapiErrorSource::Session,
             stream_error_code: None,
-            message: err.to_string(),
+            message: format!("{:#}", anyhow::Error::new(err)),
         }
     }
 }
@@ -603,8 +610,41 @@ impl NapiSession {
 #[derive(Clone)]
 #[napi(object)]
 pub struct NapiCloseInfo {
+    /// Application code sent when closing the session.
     pub close_code: u32,
+    /// Explanation supplied by the closing endpoint.
     pub reason: String,
+}
+
+/// QUIC connection statistics, holding the members of W3C `WebTransportConnectionStats` this backend
+/// measures with the spec's meaning.
+#[napi(object)]
+pub struct NapiStats {
+    /// QUIC packets sent, including retransmissions.
+    pub packets_sent: f64,
+    /// QUIC packets declared lost, including lost path MTU probes.
+    pub packets_lost: f64,
+    /// Smoothed round-trip time in milliseconds.
+    pub smoothed_rtt: f64,
+    /// Minimum observed round-trip time in milliseconds.
+    pub min_rtt: f64,
+    /// Estimated send rate in bits per second, omitted before the congestion controller has one.
+    pub estimated_send_rate: Option<f64>,
+}
+
+impl NapiStats {
+    // quinn counts received UDP datagrams, which can each coalesce several QUIC packets, and its
+    // byte totals include framing and retransmissions, so packetsReceived and bytes are left out.
+    fn new(stats: &quinn::ConnectionStats, estimated_send_rate: Option<u64>) -> Self {
+        let path = &stats.path;
+        Self {
+            packets_sent: path.sent_packets as f64,
+            packets_lost: path.lost_packets.saturating_add(path.lost_plpmtud_probes) as f64,
+            smoothed_rtt: path.rtt.as_secs_f64() * 1000.0,
+            min_rtt: path.min_rtt.as_secs_f64() * 1000.0,
+            estimated_send_rate: estimated_send_rate.map(|rate| rate as f64),
+        }
+    }
 }
 
 /// A bidirectional stream pair.
@@ -707,6 +747,16 @@ impl NapiSession {
         within_runtime_if_available(|| self.inner.max_datagram_size() as u32)
     }
 
+    /// The connection's statistics, which stay readable after it closes.
+    #[napi]
+    pub fn stats(&self) -> NapiStats {
+        use web_transport_quinn::generic::Stats;
+
+        // The inherent Session::stats shadows quinn's, whose fields it keeps private.
+        let conn: &quinn::Connection = &self.inner;
+        NapiStats::new(&conn.stats(), self.inner.stats().estimated_send_rate())
+    }
+
     /// Close the session with a code and reason.
     #[napi]
     pub fn close(&self, code: u32, reason: String) {
@@ -768,7 +818,7 @@ impl NapiSendStream {
             Err(err @ WriteError::InvalidStopped(_)) => {
                 NapiStreamError::stream(None, err.to_string())
             }
-            Err(WriteError::SessionError(err)) => NapiStreamError::session(&err),
+            Err(WriteError::SessionError(err)) => NapiStreamError::session(err),
             Err(err @ WriteError::ClosedStream) => return Err(Error::from_reason(err.to_string())),
         };
         Ok(Some(err))
@@ -841,7 +891,7 @@ impl NapiSendClosed {
                 Some(code),
                 format!("STOP_SENDING: {code}"),
             )),
-            Err(StoppedError::SessionError(err)) => Some(NapiStreamError::session(&err)),
+            Err(StoppedError::SessionError(err)) => Some(NapiStreamError::session(err)),
             Err(err @ StoppedError::InvalidCode(_)) => {
                 Some(NapiStreamError::stream(None, err.to_string()))
             }
@@ -864,43 +914,6 @@ impl NapiRecvStream {
             inner: Arc::new(Mutex::new(recv)),
             stopped,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use web_transport_quinn::{quinn::ConnectionError, SessionError, WebTransportError};
-
-    #[test]
-    fn backend_close_wins_over_a_racing_local_request() {
-        let local = || {
-            Some(NapiCloseInfo {
-                close_code: 42,
-                reason: "local".into(),
-            })
-        };
-        let peer = SessionError::WebTransportError(WebTransportError::Closed(7, "peer".into()));
-        let info = session_error_to_close_info(&peer, local()).unwrap();
-        assert_eq!((info.close_code, info.reason.as_str()), (7, "peer"));
-        assert!(session_error_to_close_info(
-            &SessionError::ConnectionError(ConnectionError::TimedOut),
-            local()
-        )
-        .is_err());
-        let info = session_error_to_close_info(
-            &SessionError::ConnectionError(ConnectionError::LocallyClosed),
-            local(),
-        )
-        .unwrap();
-        assert_eq!((info.close_code, info.reason.as_str()), (42, "local"));
-        // A backend/endpoint teardown without Session.close() is a session failure,
-        // rather than an application close whose details we can report.
-        assert!(session_error_to_close_info(
-            &SessionError::ConnectionError(ConnectionError::LocallyClosed),
-            None
-        )
-        .is_err());
     }
 }
 
@@ -932,7 +945,7 @@ impl NapiRecvStream {
                 NapiStreamError::stream(Some(code), err.to_string())
             }
             Err(err @ ReadError::InvalidReset(_)) => NapiStreamError::stream(None, err.to_string()),
-            Err(ReadError::SessionError(err)) => NapiStreamError::session(&err),
+            Err(ReadError::SessionError(err)) => NapiStreamError::session(err),
             Err(err @ (ReadError::ClosedStream | ReadError::IllegalOrderedRead)) => {
                 return Err(Error::from_reason(err.to_string()))
             }
@@ -951,3 +964,6 @@ impl NapiRecvStream {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod test;

@@ -1,114 +1,29 @@
-//! Drive a real Quinn session entirely through the poll surface.
-//!
-//! Nothing here calls an `async` method on the transport. Every operation goes
-//! through `web_transport_trait::poll`, stepped with `poll_fn` so the trait's own
-//! `Poll` contract is what is under test — including that a `Pending` open or accept
-//! is actually resumed rather than restarted, which is the part that breaks if a
-//! retained future is rebuilt per poll.
+//! Trait conformance and Quinn's retained close waiter.
 
-use std::{
-    future::{poll_fn, Future},
-    net::Ipv4Addr,
-};
+use std::future::{poll_fn, Future};
 
-use anyhow::{Context as _, Result};
-use rcgen::{CertifiedKey, KeyPair};
-use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-use web_transport_proto::ConnectRequest;
-use web_transport_quinn::{ClientBuilder, ServerBuilder};
-use web_transport_trait::{
-    poll::{RecvStream, SendStream, Session},
-    Error as _,
-};
+use anyhow::Result;
+use web_transport_quinn as backend;
+use web_transport_trait::{poll::Session, Error as _};
 
-/// A client and server session, already connected.
-async fn pair() -> Result<(web_transport_quinn::Session, web_transport_quinn::Session)> {
-    let CertifiedKey { cert, signing_key } =
-        rcgen::generate_simple_self_signed(vec!["localhost".into(), "127.0.0.1".into()])?;
-    let chain = vec![cert.der().clone()];
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KeyPair::serialize_der(
-        &signing_key,
-    )));
+#[path = "../../tests/quinn_pair.rs"]
+mod quinn_pair;
+use quinn_pair::pair;
 
-    let mut server = ServerBuilder::new()
-        .with_addr((Ipv4Addr::LOCALHOST, 0).into())
-        .with_certificate(chain.clone(), key)?;
+#[path = "../../web-transport-trait/tests/conformance/mod.rs"]
+mod conformance;
+#[path = "../../web-transport-trait/tests/conformance/poll.rs"]
+mod poll;
 
-    let addr = server.local_addr()?;
-
-    let server_task = tokio::spawn(async move {
-        let request = server.accept().await.context("no connection")?;
-        let session = request.ok().await?;
-        anyhow::Ok(session)
-    });
-
-    let url: url::Url = format!("https://127.0.0.1:{}/", addr.port()).parse()?;
-    let client = ClientBuilder::new().with_server_certificates(chain)?;
-    let client = client.connect(ConnectRequest::new(url)).await?;
-
-    let server = server_task.await??;
-    Ok((client, server))
-}
-
-/// Open, write, finish, accept and read — all through `poll_*`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_uni_stream_round_trips_through_the_poll_surface() -> Result<()> {
-    let (mut client, mut server) = pair().await?;
-
-    let mut send = poll_fn(|cx| client.poll_open_uni(cx)).await?;
-    let size = poll_fn(|cx| send.poll_write(cx, b"hello")).await?;
-    assert_eq!(size, 5);
-    send.finish()?;
-
-    let mut recv = poll_fn(|cx| server.poll_accept_uni(cx)).await?;
-
-    let mut dst = [0u8; 16];
-    let size = poll_fn(|cx| recv.poll_read(cx, &mut dst))
-        .await?
-        .context("stream ended early")?;
-    assert_eq!(&dst[..size], b"hello");
-
-    // Drained and finished.
-    assert_eq!(poll_fn(|cx| recv.poll_read(cx, &mut dst)).await?, None);
-
+#[tokio::test]
+async fn async_conformance() -> Result<()> {
+    conformance::check(pair().await?, web_transport_trait::Error::session_error).await;
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_bi_stream_round_trips_through_the_poll_surface() -> Result<()> {
-    let (mut client, mut server) = pair().await?;
-
-    let (mut client_send, mut client_recv) = poll_fn(|cx| client.poll_open_bi(cx)).await?;
-    poll_fn(|cx| client_send.poll_write(cx, b"ping")).await?;
-
-    let (mut server_send, mut server_recv) = poll_fn(|cx| server.poll_accept_bi(cx)).await?;
-
-    let mut dst = [0u8; 16];
-    let size = poll_fn(|cx| server_recv.poll_read(cx, &mut dst))
-        .await?
-        .context("stream ended early")?;
-    assert_eq!(&dst[..size], b"ping");
-
-    poll_fn(|cx| server_send.poll_write(cx, b"pong")).await?;
-    let size = poll_fn(|cx| client_recv.poll_read(cx, &mut dst))
-        .await?
-        .context("stream ended early")?;
-    assert_eq!(&dst[..size], b"pong");
-
-    Ok(())
-}
-
-/// The datagram path, including that `poll_send_datagram` is retried with the same
-/// payload rather than taking ownership.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn datagrams_round_trip_through_the_poll_surface() -> Result<()> {
-    let (mut client, mut server) = pair().await?;
-
-    poll_fn(|cx| client.poll_send_datagram(cx, b"dgram")).await?;
-
-    let received = poll_fn(|cx| server.poll_recv_datagram(cx)).await?;
-    assert_eq!(&received[..], b"dgram");
-
+async fn poll_conformance() -> Result<()> {
+    poll::check(pair().await?).await;
     Ok(())
 }
 

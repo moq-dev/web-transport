@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [**breaking**] The `kio` re-export now uses 0.7. Pass
+  `web_transport_quiche::kio::Waiter` to `ez` poll methods, including
+  `Connection::poll_accept_uni` and `poll_accept_bi`, or upgrade your direct
+  `kio` dependency to 0.7.
+
+- [**breaking**] Remove metrics parameters from `Server` and `ez::Server`, and configure
+  metrics on the builder. Import TLS types from `ez` directly. Use `h3::Request`
+  for handshakes instead of `h3::Settings`, `Connected` or `Connecting` methods.
+  Use connection accept methods instead of `SessionAccept` and inherent `stats()`
+  for concrete stats. Drop `UnexpectedEnd` on settings and connect errors and
+  `ServerError::Io`. Handle `web_transport_trait::ReadAllError` from
+  `RecvStream::read_all(max)`. Excess data now returns `TooLong` after one extra byte.
+
+- Contextual errors now display only their own message. Follow `Error::source()`
+  to include the cause once in a full report. Async I/O errors retain the typed
+  stream error and peer close details.
+
 ## [0.9.0](https://github.com/moq-dev/web-transport/compare/web-transport-quiche-v0.8.4...web-transport-quiche-v0.9.0) - 2026-11-23
 
 ### Added

@@ -367,14 +367,14 @@ async fn mid_stream_set_priority_preserves_order() {
     let mut filler = server.accept_uni().await.unwrap();
     let mut s = server.accept_uni().await.unwrap();
 
-    let got = s.read_all().await.unwrap();
+    let got = s.read_all(expected.len()).await.unwrap();
     assert_eq!(
         got.as_ref(),
         expected.as_slice(),
         "byte sequence must be intact and in order"
     );
 
-    let _ = filler.read_all().await;
+    let _ = filler.read_all(expected.len()).await;
 
     let _client = tokio::time::timeout(Duration::from_secs(2), writer)
         .await

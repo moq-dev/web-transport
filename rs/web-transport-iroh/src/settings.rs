@@ -6,21 +6,23 @@ use tokio::try_join;
 #[stack_error(derive, from_sources)]
 #[derive(Clone)]
 pub enum SettingsError {
-    #[error("quic stream was closed early")]
-    UnexpectedEnd,
-
+    /// The peer's HTTP/3 settings could not be decoded.
     #[error("protocol error")]
     ProtoError(#[error(source, from, std_err)] web_transport_proto::SettingsError),
 
+    /// The peer did not advertise WebTransport support.
     #[error("WebTransport is not supported")]
     WebTransportUnsupported,
 
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     ConnectionError(#[error(source, from, std_err)] endpoint::ConnectionError),
 
+    /// Reading the control stream failed.
     #[error("read error")]
     ReadError(#[error(source, from, std_err)] endpoint::ReadError),
 
+    /// Writing the control stream failed.
     #[error("write error")]
     WriteError(#[error(source, from, std_err)] endpoint::WriteError),
 }
@@ -28,6 +30,7 @@ pub enum SettingsError {
 /// Maintains the HTTP/3 control stream by holding references to the send/recv streams.
 #[derive(Debug)]
 pub struct Settings {
+    pub(crate) peer: web_transport_proto::Settings,
     // Held only so the control streams stay open until dropped.
     _send: endpoint::SendStream,
     _recv: endpoint::RecvStream,
@@ -40,16 +43,25 @@ impl Settings {
         let send = Self::open(conn);
 
         // Run both tasks concurrently until one errors or they both complete.
-        let (send, recv) = try_join!(send, recv)?;
+        let (send, (recv, peer)) = try_join!(send, recv)?;
         Ok(Self {
+            peer,
             _send: send,
             _recv: recv,
         })
     }
 
-    async fn accept(conn: &endpoint::Connection) -> Result<endpoint::RecvStream, SettingsError> {
+    async fn accept(
+        conn: &endpoint::Connection,
+    ) -> Result<(endpoint::RecvStream, web_transport_proto::Settings), SettingsError> {
         let mut recv = conn.accept_uni().await?;
-        let settings = web_transport_proto::Settings::read(&mut recv).await?;
+        let settings = web_transport_proto::Settings::read(&mut recv)
+            .await
+            .inspect_err(|err| {
+                if matches!(err, web_transport_proto::SettingsError::InvalidWtEnabled(_)) {
+                    conn.close(0x109u32.into(), b"invalid SETTINGS_WT_ENABLED");
+                }
+            })?;
 
         tracing::debug!("received SETTINGS frame: {settings:?}");
 
@@ -57,7 +69,7 @@ impl Settings {
             return Err(SettingsError::WebTransportUnsupported);
         }
 
-        Ok(recv)
+        Ok((recv, settings))
     }
 
     async fn open(conn: &endpoint::Connection) -> Result<endpoint::SendStream, SettingsError> {

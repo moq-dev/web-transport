@@ -89,12 +89,18 @@ function configToTransportParams(config: Required<Config>): TransportParams {
  * silently discarded, matching the W3C WebTransport semantics.
  */
 export class Datagrams implements WebTransportDatagramDuplexStream {
+	/** Initial receive queue capacity in datagrams, fixed at construction. */
 	incomingHighWaterMark = 1024;
+	/** Incoming age hint in milliseconds. QMux does not expire queued messages. */
 	incomingMaxAge: number | null = null;
+	/** Outgoing queue size hint. The scheduler manages its own send queue. */
 	outgoingHighWaterMark = 1024;
+	/** Outgoing age hint in milliseconds. QMux does not expire queued messages. */
 	outgoingMaxAge: number | null = null;
 
+	/** Incoming datagram payloads, in delivery order. */
 	readonly readable: ReadableStream<Uint8Array>;
+	/** Outgoing payloads. Unsupported or oversized datagrams are discarded. */
 	readonly writable: WritableStream<Uint8Array>;
 
 	#incoming!: ReadableStreamDefaultController<Uint8Array>;
@@ -102,7 +108,7 @@ export class Datagrams implements WebTransportDatagramDuplexStream {
 	// 0 until then (and forever if the peer doesn't accept datagrams).
 	#maxDatagramSize = 0;
 
-	/** @param send Enqueue a datagram payload onto the wire (best-effort). */
+	/** Create a datagram queue with a best-effort send callback. */
 	constructor(private send: (data: Uint8Array) => void) {
 		// A bounded queue: `pull` is a no-op, so `desiredSize` reflects the
 		// backlog and #push drops once it's full rather than buffering unboundedly.
@@ -126,6 +132,7 @@ export class Datagrams implements WebTransportDatagramDuplexStream {
 		});
 	}
 
+	/** Maximum outbound payload in bytes, or zero when datagrams are unavailable. */
 	get maxDatagramSize(): number {
 		return this.#maxDatagramSize;
 	}
@@ -531,6 +538,50 @@ class RecvOpen {
 	}
 }
 
+/** Whether a session can deliver data unreliably, declared locally because TypeScript 7.0's DOM lib omits it. */
+export type ReliabilityMode = "pending" | "reliable-only" | "supports-unreliable";
+
+/** W3C `WebTransportDatagramStats`, declared locally because TypeScript 7.0's DOM lib omits it. */
+export interface DatagramStats {
+	/** Incoming datagrams discarded when the receive queue was full. */
+	droppedIncoming?: number;
+	/** Incoming datagrams discarded after exceeding their maximum age. */
+	expiredIncoming?: number;
+	/** Outgoing datagrams that expired before transmission. */
+	expiredOutgoing?: number;
+	/** Sent datagrams declared lost. */
+	lostOutgoing?: number;
+}
+
+/** W3C `WebTransportConnectionStats`, declared locally because TypeScript 7.0's DOM lib omits it. */
+export interface ConnectionStats {
+	/** Total bytes sent on the connection. */
+	bytesSent?: number;
+	/** Packets sent, including retransmissions. */
+	packetsSent?: number;
+	/** Bytes in packets declared lost. */
+	bytesLost?: number;
+	/** Packets declared lost. */
+	packetsLost?: number;
+	/** Total bytes received on the connection. */
+	bytesReceived?: number;
+	/** Packets received on the connection. */
+	packetsReceived?: number;
+	/** Milliseconds. */
+	smoothedRtt?: number;
+	/** Milliseconds. */
+	rttVariation?: number;
+	/** Milliseconds. */
+	minRtt?: number;
+	/** Datagram counters available for this connection. */
+	datagrams: DatagramStats;
+	/** Bits per second. */
+	estimatedSendRate?: number | null;
+	/** Whether the sender is using all available capacity. */
+	atSendCapacity?: boolean;
+}
+
+/** A WebTransport-compatible session multiplexed over a WebSocket. */
 export default class Session implements WebTransport {
 	// The transport: a native `WebSocketStream` when the platform has one (real
 	// backpressure), otherwise the `@moq/web-socket-stream` ponyfill over a plain
@@ -547,6 +598,8 @@ export default class Session implements WebTransport {
 	#protocolOverride?: string;
 	#closed?: Error;
 	#closeReason?: Error;
+	#opened = false;
+	#failed = false;
 
 	#sendStreams = new Map<bigint, SendStream>();
 	#recvStreams = new Map<bigint, RecvStream>();
@@ -559,27 +612,33 @@ export default class Session implements WebTransport {
 	// with the actual version derived from `ws.protocol`.
 	#version: WireFormat = "webtransport";
 
+	#protocol = "";
+
 	/** The negotiated application-level subprotocol, or empty string if none.
 	 *
 	 * The prefix is stripped; this returns only the application protocol name.
 	 */
-	#protocol = "";
 	get protocol(): string {
 		return this.#protocol;
 	}
 
+	/** Resolves when the session is ready to use or rejects if setup fails. */
 	readonly ready: Promise<void>;
 	#readyResolve: () => void;
 	#readyReject: (err: Error) => void;
+	/** Resolves with application close details or rejects on transport failure. */
 	readonly closed: Promise<WebTransportCloseInfo>;
 	#closedResolve: (info: WebTransportCloseInfo) => void;
 	#closedReject: (err: Error) => void;
 
+	/** Bidirectional streams opened by the peer. */
 	readonly incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
 	#incomingBidirectionalQueue: IncomingStreamQueue<WebTransportBidirectionalStream>;
+	/** Receive-only streams opened by the peer. */
 	readonly incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
 	#incomingUnidirectionalQueue: IncomingStreamQueue<ReadableStream<Uint8Array>>;
 
+	/** Message queues for negotiated QMux datagrams over the reliable WebSocket. */
 	readonly datagrams = new Datagrams((data) => this.#sendDatagram(data));
 
 	// Flow control state
@@ -617,6 +676,7 @@ export default class Session implements WebTransport {
 	// QMux01 idle-timeout tracking (engaged once we've received the peer's params).
 	#lastRecvAt = Date.now();
 	#lastSendAt = Date.now();
+	#lastProbeAt = this.#lastRecvAt;
 	// Deadline bookkeeping for #idleActivityAt: the newest receive observed, the
 	// send last allowed to restart the deadline, and whether a send may restart it.
 	#recvSeen = 0;
@@ -831,6 +891,7 @@ export default class Session implements WebTransport {
 			this.#sendTransportParameters();
 		}
 
+		this.#opened = true;
 		this.#readyResolve();
 	}
 
@@ -1028,7 +1089,7 @@ export default class Session implements WebTransport {
 		if (timeoutMs === 0n) return;
 		// Poll at a fraction of the timeout — frequent enough to trigger pings on time
 		// but not so frequent it burns CPU on otherwise-quiet sessions.
-		const tickMs = Math.max(50, Number(timeoutMs) / 6);
+		const tickMs = Math.max(50, Number(timeoutMs) / 10);
 		this.#idleTimer = setInterval(() => this.#idleTick(Number(timeoutMs)), tickMs);
 	}
 
@@ -1065,7 +1126,7 @@ export default class Session implements WebTransport {
 		}
 		const now = Date.now();
 		if (now - this.#idleActivityAt() > timeoutMs) {
-			// No frames have been sent or received within the negotiated limit. Abnormal:
+			// No qualifying activity within the negotiated limit. Abnormal:
 			// without a rejection this is indistinguishable from a graceful close(), which
 			// also settles with closeCode 0.
 			this.#closeReason ??= new Error("idle timeout");
@@ -1073,9 +1134,14 @@ export default class Session implements WebTransport {
 			this.#transportClose();
 			return;
 		}
-		// Keep-alive: nudge the peer when our outbound side has been silent for a third
-		// of the timeout. Any frame counts as activity, so this only fires when truly idle.
-		if (now - this.#lastSendAt > timeoutMs / 3) {
+		// Probe a silent receiver even while we send. A busy 0.7.x sender also
+		// needs us to ping on outbound silence because it never probes us.
+		const probeAfter = (timeoutMs * 3) / 10;
+		if (
+			now - Math.max(this.#lastRecvAt, this.#lastProbeAt) >= probeAfter ||
+			now - Math.max(this.#lastSendAt, this.#lastProbeAt) >= timeoutMs / 3
+		) {
+			this.#lastProbeAt = now;
 			const seq = this.#nextPingSeq;
 			// Monotonic (never wraps within a session's life): the draft-02
 			// strictly-increasing rule requires it, and it must not wrap earlier
@@ -1868,6 +1934,8 @@ export default class Session implements WebTransport {
 	#close(code: number, reason: string) {
 		if (this.#closed) return;
 		this.#closed = this.#closeReason ?? new Error(`Connection closed: ${code} ${reason}`);
+		// The spec fails a session closed while connecting.
+		this.#failed = !this.#opened;
 
 		// Rejecting `ready` is a no-op once it has resolved (i.e. after a
 		// successful open).
@@ -1891,6 +1959,7 @@ export default class Session implements WebTransport {
 			this.#closeReason ??= cause instanceof Error ? cause : new Error(String(cause));
 		}
 		this.#closed = this.#closeReason ?? new Error(`Connection closed: ${code} ${reason}`);
+		this.#failed = true;
 
 		this.#readyReject(this.#closed);
 		this.#closedReject(new SessionError(this.#closed.message, { cause: this.#closed }));
@@ -1930,6 +1999,7 @@ export default class Session implements WebTransport {
 		}, 100);
 	}
 
+	/** Close the session with an optional application code and reason. */
 	close(info?: { closeCode?: number; reason?: string }) {
 		if (this.#closed) return;
 		const code = info?.closeCode ?? 0;
@@ -1951,7 +2021,20 @@ export default class Session implements WebTransport {
 		this.#wss?.setHighWaterMark?.(this.#sendBufferSize);
 	}
 
-	get congestionControl(): string {
+	/** Reports the default congestion control mode. */
+	get congestionControl(): WebTransportCongestionControl {
 		return "default";
+	}
+
+	/** `"pending"` until ready, then `"reliable-only"`: TCP and WebSocket deliver even DATAGRAM frames reliably. */
+	get reliability(): ReliabilityMode {
+		return this.#opened ? "reliable-only" : "pending";
+	}
+
+	/** Waits while connecting. QMux measures no transport counters, so only the required `datagrams` is present. */
+	async getStats(): Promise<ConnectionStats> {
+		await this.ready.catch(() => {});
+		if (this.#failed) throw new DOMException("session failed", "InvalidStateError");
+		return { datagrams: {} };
 	}
 }

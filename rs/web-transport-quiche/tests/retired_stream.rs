@@ -163,6 +163,7 @@ mod stream_code_cases;
 async fn peer_stream_codes() -> Result<()> {
     use std::future::poll_fn;
     use web_transport_trait::poll::{RecvStream as _, SendStream as _};
+    use web_transport_trait::Error as _;
 
     let (mut server, addr) = start_server()?;
     let (client, (peer, _session)) = tokio::try_join!(connect_client(addr), async {
@@ -173,6 +174,8 @@ async fn peer_stream_codes() -> Result<()> {
     for &(wire, expected) in stream_code_cases::HTTP3 {
         let (mut send, mut recv) = client.open_bi().await?;
         let (mut tx, mut rx) = peer.accept_bi().await?;
+        tx.write_all(b"y").await?;
+        assert_eq!(recv.read(&mut [0]).await?, Some(1));
         rx.stop(wire);
         tx.reset(wire);
 
@@ -188,6 +191,11 @@ async fn peer_stream_codes() -> Result<()> {
                 poll_fn(|cx| recv.poll_closed(cx)).await,
             ),
         ] {
+            for err in [&stop, &reset] {
+                let err = err.as_ref().unwrap_err();
+                assert_eq!(err.stream_error(), expected, "{err:?}");
+                assert_eq!(err.session_error(), None);
+            }
             if let Some(app) = expected {
                 assert!(
                     matches!(stop, Err(StreamError::Stop(c)) if c == app),

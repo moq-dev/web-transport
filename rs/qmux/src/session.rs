@@ -421,7 +421,7 @@ struct SessionState<R: Reader> {
 
     // Draft-02 QX_PING sequence validation. `last_ping_recv` is the highest
     // sequence seen in a received QX_PING *request*, so we can enforce that they
-    // strictly increase. `pings_sent` (shared with the timer) is how many
+    // strictly increase. `pings_sent` (published by the writer) is how many
     // requests we've sent, bounding the sequence a received *response* may echo.
     last_ping_recv: Option<u64>,
     pings_sent: Arc<AtomicU64>,
@@ -547,6 +547,9 @@ struct WriterState<W: Writer> {
     // which our last send landed — published for keep-alive and idle scheduling.
     base: tokio::time::Instant,
     last_send_at: Arc<AtomicU64>,
+
+    // Number of requests handed to the transport, shared with the reader and timer.
+    pings_sent: Arc<AtomicU64>,
 
     // Stamped when a QX_PING request reaches the wire. The timer allocates the
     // sequence, but only the writer knows when it actually left.
@@ -809,6 +812,12 @@ impl<W: Writer> WriterState<W> {
         // transport's own keep-alive deadline is independent. A `feed` only
         // blocks once the transport's buffer is full.
         let len = bytes.len();
+        if let Some(sequence) = transmitted_ping {
+            // A response may arrive before feed returns. Publish before the
+            // peer can see the request, freeing one slot for the next probe.
+            self.pings_sent
+                .store(sequence.wrapping_add(1), Ordering::Release);
+        }
         self.writer_backpressured.store(true, Ordering::Release);
         let result = self.writer.feed(bytes).await;
         self.writer_backpressured.store(false, Ordering::Release);
@@ -964,6 +973,7 @@ mod writer_final_size_tests {
             closed: watch::Sender::new(None),
             base: tokio::time::Instant::now(),
             last_send_at: Arc::new(AtomicU64::new(0)),
+            pings_sent: Arc::new(AtomicU64::new(0)),
             rtt: Arc::new(Rtt::default()),
             close_fed: false,
             finished: Vec::new(),
@@ -1211,8 +1221,8 @@ mod writer_final_size_tests {
 /// deadline and fire a spurious close. It reads the `last_recv_at` / `last_send_at`
 /// timestamps the reader and writer publish and:
 ///
-///  - enqueues a `QX_PING` on the control lane once we've been silent on send for a
-///    third of the idle window (the keep-alive cadence), and
+///  - enqueues a `QX_PING` after 3/10 of the idle window without receiving or
+///    a third without sending, and
 ///  - closes the session once a full idle window passes with no activity that counts
 ///    (see [`IdleActivity`]), deferred by at most one extra window while the reader or
 ///    writer is backpressured — that's evidence the peer is alive and we simply can't
@@ -1235,9 +1245,7 @@ struct TimerState {
     // Gates arming: the idle timeout only applies once params are exchanged.
     established: watch::Receiver<bool>,
 
-    // Count of QX_PING requests we've enqueued (i.e. sequences 0..pings_sent).
-    // Published for the reader task, which rejects (draft-02) a QX_PING response
-    // echoing a sequence we never sent.
+    // The writer catches up to next_ping_seq when it starts the queued request.
     pings_sent: Arc<AtomicU64>,
 
     // Cadence for RTT-measuring pings, or zero to send only keep-alives.
@@ -1335,9 +1343,17 @@ impl TimerState {
         // the timer with nothing to do.
         let idle_ms = self.idle_timeout_ms.load(Ordering::Acquire);
         let idle = (idle_ms != 0).then(|| std::time::Duration::from_millis(idle_ms));
-        // Keep-alive cadence: a third of the idle window, clamped so a tiny timeout
-        // doesn't yield a zero-duration interval.
-        let keepalive_every = idle.map(|_| std::time::Duration::from_millis((idle_ms / 3).max(1)));
+        // Probe a silent receiver even while we send. A busy 0.7.x sender also
+        // needs us to ping on outbound silence because it never probes us.
+        let ping_deadline = |last_ping_ms: u64| {
+            idle.map(|idle| {
+                let after = |clock: &AtomicU64, interval: std::time::Duration| {
+                    instant_at(self.base, clock.load(Ordering::Acquire).max(last_ping_ms))
+                        + interval.max(std::time::Duration::from_millis(1))
+                };
+                after(&self.last_recv_at, idle / 10 * 3).min(after(&self.last_send_at, idle / 3))
+            })
+        };
         // RTT cadence, independent of the idle timeout: a peer may disable the
         // timeout and still want latency reported.
         let rtt_every = rtt_cadence(self.rtt_interval);
@@ -1348,22 +1364,14 @@ impl TimerState {
         // When we began deferring the idle close for backpressure, or `None` when
         // not deferring. Bounds the deferral to one extra idle window.
         let mut deferred_since: Option<tokio::time::Instant> = None;
-        // Millis at which we last enqueued a ping, so a wedged writer (its
-        // `last_send_at` frozen) doesn't make us re-enqueue one on every wake-up.
+        // Millis at which we last scheduled a ping, so a wedged writer (its
+        // `last_send_at` frozen) doesn't make us spin on an expired deadline.
         let mut last_ping_ms = self.last_send_at.load(Ordering::Acquire);
         let mut next_ping_seq: u64 = 0;
         let mut activity = IdleActivity::new(self.last_recv_at.load(Ordering::Acquire));
 
         loop {
             let last_activity = instant_at(self.base, self.observe_activity(&mut activity));
-            // Keep-alive is activity-gated: only silence on send makes one due.
-            let ping_ref = instant_at(
-                self.base,
-                self.last_send_at.load(Ordering::Acquire).max(last_ping_ms),
-            );
-            // RTT probing is not gated that way. An application that is actively
-            // sending is exactly when latency matters, and it is also when the
-            // keep-alive never fires, so measure off the last ping alone.
             let rtt_ref = instant_at(self.base, last_ping_ms);
 
             // While deferring, wait out the remaining grace rather than the (stale)
@@ -1373,7 +1381,7 @@ impl TimerState {
                     Some(since) => since + idle,
                     None => last_activity + idle,
                 }),
-                keepalive_every.map(|every| ping_ref + every),
+                ping_deadline(last_ping_ms),
                 rtt_every.map(|every| rtt_ref + every),
             ];
             let wake = deadlines
@@ -1390,22 +1398,18 @@ impl TimerState {
 
             let now = tokio::time::Instant::now();
 
-            // Keep-alive ping: due once we've been silent on send for `ping_every`.
-            // Skip the actual enqueue while the writer is wedged — a ping can't get
-            // out anyway, and we mustn't pile them behind a stalled socket — but
-            // still advance the marker so we don't spin.
-            let ping_due = keepalive_every.is_some_and(|every| now >= ping_ref + every)
+            // Both clocks may have advanced while the timer slept.
+            let ping_due = ping_deadline(last_ping_ms).is_some_and(|deadline| now >= deadline)
                 || rtt_every.is_some_and(|every| now >= rtt_ref + every);
             if ping_due {
-                if !self.writer_backpressured.load(Ordering::Acquire) {
+                // Keep one probe queued even if every deadline falls during a
+                // write. A stalled writer must not accumulate a probe backlog.
+                if self.pings_sent.load(Ordering::Acquire) == next_ping_seq {
                     let ping = Frame::Ping(crate::Ping {
                         sequence: next_ping_seq,
                         response: false,
                     });
                     next_ping_seq = next_ping_seq.wrapping_add(1);
-                    // Publish before the enqueue is observable so the reader never
-                    // sees a response to a ping it hasn't been told about.
-                    self.pings_sent.store(next_ping_seq, Ordering::Release);
                     if self.control.send(ping).is_err() {
                         return; // writer gone
                     }
@@ -2258,6 +2262,7 @@ impl Session {
             closed: closed.clone(),
             base,
             last_send_at: last_send_at.clone(),
+            pings_sent: pings_sent.clone(),
             rtt: rtt.clone(),
             close_fed: false,
             finished: Vec::new(),
@@ -3997,7 +4002,7 @@ mod recv_open_tests {
             .await
             .expect("accept_uni timed out")
             .expect("accept_uni failed");
-        assert_eq!(recv.read_all().await.unwrap().as_ref(), b"hello");
+        assert_eq!(recv.read_all(5).await.unwrap().as_ref(), b"hello");
 
         // The late frame must be dropped: no second stream shows up on the queue.
         let second = tokio::time::timeout(Duration::from_millis(200), session.accept_uni()).await;
@@ -4018,7 +4023,7 @@ mod recv_open_tests {
             .await
             .expect("accept_uni timed out")
             .expect("accept_uni failed");
-        assert_eq!(recv.read_all().await.unwrap().as_ref(), b"helloworld");
+        assert_eq!(recv.read_all(10).await.unwrap().as_ref(), b"helloworld");
     }
 
     /// A FIN for a higher stream index arriving before the first frame of a lower
@@ -4039,14 +4044,14 @@ mod recv_open_tests {
             .await
             .expect("accept_uni timed out")
             .expect("accept_uni failed");
-        assert_eq!(first.read_all().await.unwrap().as_ref(), b"");
+        assert_eq!(first.read_all(0).await.unwrap().as_ref(), b"");
 
         // Stream 6 must still be delivered, not dropped as "already closed".
         let mut second = tokio::time::timeout(Duration::from_secs(1), session.accept_uni())
             .await
             .expect("stream 6 was wrongly dropped as already-closed")
             .expect("accept_uni failed");
-        assert_eq!(second.read_all().await.unwrap().as_ref(), b"hello");
+        assert_eq!(second.read_all(5).await.unwrap().as_ref(), b"hello");
     }
 
     /// A RESET_STREAM can be the first frame for a peer-initiated stream. It must
@@ -4152,7 +4157,7 @@ mod recv_open_tests {
             .await
             .expect("connection credit was not replenished after reset")
             .expect("accept_uni failed");
-        assert_eq!(recv.read_all().await.unwrap().as_ref(), b"12345");
+        assert_eq!(recv.read_all(5).await.unwrap().as_ref(), b"12345");
     }
 
     /// A 100-byte connection and stream window, so a few streams exhaust it.
@@ -4223,7 +4228,7 @@ mod recv_open_tests {
 
         tx.send(uni_stream(4, &[0; 60], true)).unwrap();
         let mut recv = accept(&session).await;
-        assert_eq!(recv.read_all().await.unwrap().len(), 60);
+        assert_eq!(recv.read_all(60).await.unwrap().len(), 60);
     }
 
     /// RFC 9000 §4.5: data the peer sends after STOP_SENDING, up to its final
@@ -4338,7 +4343,7 @@ mod recv_open_tests {
             .expect("stream finished cleanly");
 
         // Reads resume at offset 2, in order, with nothing dropped.
-        assert_eq!(recv.read_all().await.unwrap().as_ref(), b"lloworld!");
+        assert_eq!(recv.read_all(9).await.unwrap().as_ref(), b"lloworld!");
     }
 
     fn poll_once<F: std::future::Future>(future: F) -> std::task::Poll<F::Output> {
@@ -4454,7 +4459,7 @@ mod recv_open_tests {
         let mut recv = session.accept_uni().await.unwrap();
         session.closed().await;
         assert!(session.accept_uni().await.is_err());
-        assert_eq!(recv.read_all().await.unwrap(), b"finished".as_slice());
+        assert_eq!(recv.read_all(8).await.unwrap(), b"finished".as_slice());
         assert!(recv.closed().await.is_ok());
     }
 
@@ -4580,7 +4585,7 @@ mod recv_open_tests {
             .await
             .expect("accept_uni timed out")
             .expect("accept_uni failed")
-            .read_all()
+            .read_all(1)
             .await
             .unwrap();
         assert_eq!(session.conn_recv_credit.window(), 1_000);
@@ -4611,7 +4616,7 @@ mod recv_open_tests {
             .await
             .expect("connection closed after legacy reset")
             .expect("accept_uni failed");
-        assert_eq!(next.read_all().await.unwrap().as_ref(), b"ok");
+        assert_eq!(next.read_all(2).await.unwrap().as_ref(), b"ok");
     }
 }
 
@@ -4753,12 +4758,12 @@ mod stream_payload_tests {
         .unwrap()
     }
 
-    async fn read_uni(session: &Session) -> Vec<u8> {
+    async fn read_uni(session: &Session, max: usize) -> Vec<u8> {
         let mut recv = tokio::time::timeout(Duration::from_secs(1), session.accept_uni())
             .await
             .expect("accept_uni timed out")
             .expect("accept_uni failed");
-        recv.read_all().await.unwrap().to_vec()
+        recv.read_all(max).await.unwrap().to_vec()
     }
 
     fn stream_payload_len(record: &Bytes) -> usize {
@@ -4785,7 +4790,7 @@ mod stream_payload_tests {
         assert_eq!(frame.len(), DEFAULT_MAX_RECORD_SIZE as usize);
         peer.inbound.send(frame).unwrap();
 
-        assert_eq!(read_uni(&session).await, payload);
+        assert_eq!(read_uni(&session, payload.len()).await, payload);
     }
 
     /// draft-00 §5.2 bounds the whole frame at `max_frame_size`, so a frame of
@@ -4799,7 +4804,7 @@ mod stream_payload_tests {
         assert_eq!(frame.len(), crate::MAX_FRAME_SIZE);
         peer.inbound.send(frame).unwrap();
 
-        assert_eq!(read_uni(&session).await, payload);
+        assert_eq!(read_uni(&session, payload.len()).await, payload);
     }
 
     /// One byte past it is a frame-size violation, which draft-00 §5.2 requires
@@ -4893,7 +4898,8 @@ mod datagram_recv_tests {
     /// [`raw_peer`], with the raw peer advertising `client_cfg`'s parameters.
     async fn raw_peer_with(server_cfg: Config, client_cfg: Config) -> (Session, DuplexStream) {
         let (server_io, mut raw) = tokio::io::duplex(1024 * 1024);
-        let transport = Stream::new(server_io, Version::QMux01, server_cfg.max_record_size);
+        let transport =
+            Stream::new(server_io, Version::QMux01, server_cfg.max_record_size).unwrap();
         let accept = tokio::spawn(Session::accept(transport, server_cfg));
 
         let client_params = client_cfg.to_transport_params();
@@ -5217,7 +5223,8 @@ mod qmux02_recv_tests {
         DuplexStream,
     ) {
         let (server_io, raw) = tokio::io::duplex(1024 * 1024);
-        let transport = ByteStream::new(server_io, Version::QMux02, server_cfg.max_record_size);
+        let transport =
+            ByteStream::new(server_io, Version::QMux02, server_cfg.max_record_size).unwrap();
         (tokio::spawn(Session::accept(transport, server_cfg)), raw)
     }
 
@@ -5375,7 +5382,8 @@ mod qmux02_recv_tests {
     async fn reset_stream_at_without_negotiation_rejected() {
         let server_cfg = Config::new(Version::QMux01);
         let (server_io, mut raw) = tokio::io::duplex(1024 * 1024);
-        let transport = ByteStream::new(server_io, Version::QMux01, server_cfg.max_record_size);
+        let transport =
+            ByteStream::new(server_io, Version::QMux01, server_cfg.max_record_size).unwrap();
         let accept = tokio::spawn(Session::accept(transport, server_cfg));
 
         let params = Frame::TransportParameters(Config::new(Version::QMux01).to_transport_params())
@@ -5562,6 +5570,8 @@ mod teardown_tests {
 
 #[cfg(test)]
 mod ping_backpressure_tests {
+    mod idle;
+
     use super::*;
     use tokio::sync::Semaphore;
     use web_transport_trait::Session as _;
@@ -5769,7 +5779,9 @@ mod ping_backpressure_tests {
 }
 
 #[cfg(test)]
-mod credit_update_tests {
+mod scripted_tests {
+    mod idle;
+
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -6382,7 +6394,7 @@ mod socket_stats_tests {
                             StreamDir::Uni => f.session.accept_uni().await.unwrap(),
                             StreamDir::Bi => f.session.accept_bi().await.unwrap().1,
                         };
-                        assert_eq!(recv.read_all().await.unwrap(), b"received"[..]);
+                        assert_eq!(recv.read_all(8).await.unwrap(), b"received"[..]);
                     }
                 })
                 .await

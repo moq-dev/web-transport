@@ -86,6 +86,11 @@ export WEB_TRANSPORT_TEST_LIBRARY="$CDYLIB"
 export WEB_TRANSPORT_TEST_CERT="$STAGING/cert.der"
 export WEB_TRANSPORT_TEST_KEY="$STAGING/key.der"
 
+# Use Xcode's SDK for SwiftPM, after generating credentials with the shell's OpenSSL.
+if [[ ${DEVELOPER_DIR:-} == /nix/store/* || ${SDKROOT:-} == /nix/store/* ]]; then
+    unset DEVELOPER_DIR SDKROOT MACOSX_DEPLOYMENT_TARGET
+    export PATH="/usr/bin:$PATH"
+fi
 swift build --package-path "$STAGING" --build-tests
 # Only runtime execution has a deadline, separate from compilation. A stuck
 # UniFFI future must fail CI and kill the whole test process group.

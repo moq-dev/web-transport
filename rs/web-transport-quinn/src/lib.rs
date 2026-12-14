@@ -23,6 +23,8 @@
 //! If you want to support HTTP/3 on the same host/port, you should use another crate (ex. `h3-webtransport`).
 //! If you want to support multiple WebTransport sessions over the same QUIC connection... you should just dial a new QUIC connection instead.
 
+#![warn(missing_docs)]
+
 // External
 // Public only so web-transport-ffi shares the JNI lookup; not a supported API.
 #[cfg(target_os = "android")]
@@ -65,10 +67,6 @@ pub use quinn;
 
 /// Re-export the http crate because it's in the public API.
 pub use http;
-
-/// Re-export kio, whose [`Waiter`](kio::Waiter) is how a caller of
-/// [`SessionAccept`]'s poll methods holds its place in the accept queue.
-pub use kio;
 
 /// Re-export the generic WebTransport implementation.
 pub use web_transport_trait as generic;

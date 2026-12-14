@@ -4,7 +4,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use bytes::{Buf, Bytes};
+use bytes::Bytes;
 use iroh::endpoint;
 
 use crate::{
@@ -162,17 +162,6 @@ impl web_transport_trait::SendStream for SendStream {
 
     async fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
         Self::write(self, buf).await
-    }
-
-    async fn write_buf<B: Buf + web_transport_trait::MaybeSend>(
-        &mut self,
-        buf: &mut B,
-    ) -> Result<usize, Self::Error> {
-        // This can avoid making a copy when Buf is Bytes, as Quinn will allocate anyway.
-        let size = buf.chunk().len();
-        let chunk = buf.copy_to_bytes(size);
-        self.write_chunk(chunk).await?;
-        Ok(size)
     }
 
     async fn write_chunk(&mut self, chunk: Bytes) -> Result<(), Self::Error> {

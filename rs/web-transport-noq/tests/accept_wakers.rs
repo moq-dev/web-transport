@@ -14,7 +14,6 @@
 
 use std::{
     future::Future,
-    net::Ipv4Addr,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -24,11 +23,12 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use rcgen::{CertifiedKey, KeyPair};
-use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::time::timeout;
-use web_transport_noq::{ClientBuilder, ServerBuilder};
-use web_transport_proto::ConnectRequest;
+use web_transport_noq as backend;
+
+#[path = "../../tests/quinn_pair.rs"]
+mod quinn_pair;
+use quinn_pair::pair;
 
 /// How many accepters give up, one after another. Well past any plausible bound on
 /// concurrent accepters, so a list that keeps every registration is obvious.
@@ -63,35 +63,6 @@ impl Wake for FlagWaker {
         self.woken.store(true, Ordering::SeqCst);
         self.notify.notify_one();
     }
-}
-
-/// A client and server session, already connected.
-async fn pair() -> Result<(web_transport_noq::Session, web_transport_noq::Session)> {
-    let CertifiedKey { cert, signing_key } =
-        rcgen::generate_simple_self_signed(vec!["localhost".into(), "127.0.0.1".into()])?;
-    let chain = vec![cert.der().clone()];
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KeyPair::serialize_der(
-        &signing_key,
-    )));
-
-    let mut server = ServerBuilder::new()
-        .with_addr((Ipv4Addr::LOCALHOST, 0).into())
-        .with_certificate(chain.clone(), key)?;
-
-    let addr = server.local_addr()?;
-
-    let server_task = tokio::spawn(async move {
-        let request = server.accept().await.context("no connection")?;
-        let session = request.ok().await?;
-        anyhow::Ok(session)
-    });
-
-    let url: url::Url = format!("https://127.0.0.1:{}/", addr.port()).parse()?;
-    let client = ClientBuilder::new().with_server_certificates(chain)?;
-    let client = client.connect(ConnectRequest::new(url)).await?;
-
-    let server = server_task.await??;
-    Ok((client, server))
 }
 
 /// Register an accepter, abandon it, and repeat — on a connection where no stream ever

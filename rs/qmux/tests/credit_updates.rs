@@ -34,13 +34,13 @@ async fn pair(version: Version) -> (Session, Session) {
         let cfg = cfg.clone();
         async move {
             let (sock, _) = listener.accept().await.unwrap();
-            let transport = Stream::new(sock, cfg.version, cfg.max_record_size);
+            let transport = Stream::new(sock, cfg.version, cfg.max_record_size).unwrap();
             Session::accept(transport, cfg).await.unwrap()
         }
     });
 
     let sock = TcpStream::connect(addr).await.unwrap();
-    let transport = Stream::new(sock, cfg.version, cfg.max_record_size);
+    let transport = Stream::new(sock, cfg.version, cfg.max_record_size).unwrap();
     let client = Session::connect(transport, cfg).await.unwrap();
     (client, server.await.unwrap())
 }
@@ -52,16 +52,17 @@ fn serve(server: Session) {
         async move {
             while let Ok((mut send, mut recv)) = server.accept_bi().await {
                 tokio::spawn(async move {
-                    let data = recv.read_all().await?;
+                    let data = recv.read_all(MESSAGE).await?;
                     send.write_all(&data).await?;
-                    send.finish()
+                    send.finish()?;
+                    anyhow::Ok(())
                 });
             }
         }
     });
     tokio::spawn(async move {
         while let Ok(mut recv) = server.accept_uni().await {
-            tokio::spawn(async move { recv.read_all().await });
+            tokio::spawn(async move { recv.read_all(MESSAGE).await });
         }
     });
 }
@@ -79,14 +80,14 @@ async fn churn(version: Version) {
                     let (mut send, mut recv) = client.open_bi().await?;
                     send.write_all(&message).await?;
                     send.finish()?;
-                    let echoed = recv.read_all().await?;
+                    let echoed = recv.read_all(MESSAGE).await?;
                     assert_eq!(echoed.len(), MESSAGE);
 
                     let mut uni = client.open_uni().await?;
                     uni.write_all(&message).await?;
                     uni.finish()?;
                 }
-                Ok::<_, qmux::Error>(())
+                anyhow::Ok(())
             })
         })
         .collect();

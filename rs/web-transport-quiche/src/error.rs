@@ -5,18 +5,23 @@ use crate::ez;
 /// An error returned by [Connection](crate::Connection), split based on whether they are underlying QUIC errors or WebTransport errors.
 #[derive(Clone, thiserror::Error, Debug)]
 pub enum SessionError {
+    /// The peer closed the session with this code and reason.
     #[error("remote closed: code={0} reason={1}")]
     Remote(u32, String),
 
+    /// The local endpoint closed the session with this code and reason.
     #[error("local closed: code={0} reason={1}")]
     Local(u32, String),
 
-    #[error("connection error: {0}")]
-    Connection(ez::ConnectionError),
+    /// The underlying QUIC connection failed.
+    #[error("connection error")]
+    Connection(#[source] ez::ConnectionError),
 
-    #[error("invalid stream header: {0}")]
-    Header(ez::StreamError),
+    /// The WebTransport stream header could not be processed.
+    #[error("invalid stream header")]
+    Header(#[source] ez::StreamError),
 
+    /// The stream refers to an unknown WebTransport session.
     #[error("unknown session")]
     Unknown,
 }
@@ -24,21 +29,27 @@ pub enum SessionError {
 /// An error when reading from or writing to a WebTransport stream.
 #[derive(thiserror::Error, Debug)]
 pub enum StreamError {
-    #[error("session error: {0}")]
+    /// The session ended during the stream operation.
+    #[error("session error")]
     Session(#[from] SessionError),
 
+    /// The peer reset this stream with the given application code.
     #[error("reset stream: {0}")]
     Reset(u32),
 
+    /// The peer asked us to stop sending with the given application code.
     #[error("stop stream: {0}")]
     Stop(u32),
 
+    /// The RESET_STREAM code is outside the WebTransport range.
     #[error("invalid reset code: {0}")]
     InvalidReset(u64),
 
+    /// The STOP_SENDING code is outside the WebTransport range.
     #[error("invalid stop code: {0}")]
     InvalidStop(u64),
 
+    /// This stream direction is already closed.
     #[error("stream closed")]
     Closed,
 }

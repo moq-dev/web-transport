@@ -31,6 +31,18 @@ Quinn or the browser backend at compile time.
 
 See the [package and backend selection guide](../../PACKAGE-SELECTION.md) for alternatives and integration boundaries.
 
+## Native conformance
+
+Each native backend runs the [shared tests](tests/conformance) on a connected
+session pair. Quinn and quiche also run the poll suite. Run
+`cargo test --workspace --all-features conformance` for the trait tests and
+`cargo test --workspace --all-features peer_stream_codes` for wire codes that
+the traits cannot send.
+
+The session close check reads the peer's application code and reason through
+`Error::session_error()`. Iroh sends a QUIC application close without a CONNECT
+capsule, so its test decodes the HTTP/3 code from `ConnectionError::ApplicationClosed`.
+
 ## Stream closure
 
 The stream traits report peer stops and resets as errors from `closed()` and
@@ -46,6 +58,11 @@ which carries the original QUIC value. In raw QUIC sessions, Quinn, Noq and Iroh
 pass through 32-bit codes and also recognize mapped codes from older peers.
 
 ## Receive defaults
+
+Use `RecvStream::read_all(max)` when a complete message ends at FIN. It collects
+at most `max` bytes. At the limit, including zero, it waits for FIN or consumes
+one additional byte and returns `ReadAllError::TooLong`. A reset or other
+transport failure returns `ReadAllError::Read(err)`, even at the limit.
 
 The default async and poll receive helpers initialize at most 8 KiB of destination
 bytes before passing them to a safe `read` or `poll_read` implementation. The work

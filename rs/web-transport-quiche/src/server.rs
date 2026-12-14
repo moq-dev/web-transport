@@ -1,5 +1,4 @@
 use std::io;
-use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::{future::BoxFuture, stream::FuturesUnordered};
@@ -9,23 +8,17 @@ use crate::{ez, h3};
 /// An error returned when receiving a new WebTransport session.
 #[derive(thiserror::Error, Debug, Clone)]
 pub enum ServerError {
-    #[error("io error: {0}")]
-    Io(Arc<std::io::Error>),
-
-    #[error("connection error: {0}")]
+    /// The underlying QUIC connection failed.
+    #[error("connection error")]
     Connection(#[from] ez::ConnectionError),
 
-    #[error("settings error: {0}")]
+    /// The HTTP/3 SETTINGS exchange failed.
+    #[error("settings error")]
     Settings(#[from] h3::SettingsError),
 
-    #[error("connect error: {0}")]
+    /// The WebTransport CONNECT exchange failed.
+    #[error("connect error")]
     Connect(#[from] h3::ConnectError),
-}
-
-impl From<std::io::Error> for ServerError {
-    fn from(err: std::io::Error) -> Self {
-        ServerError::Io(Arc::new(err))
-    }
 }
 
 /// Construct a WebTransport server using sane defaults.
@@ -166,7 +159,7 @@ impl<M: ez::Metrics> ServerBuilder<M, ez::ServerWithListener> {
         self,
         chain: Vec<ez::CertificateDer<'static>>,
         key: ez::PrivateKeyDer<'static>,
-    ) -> io::Result<Server<M>> {
+    ) -> io::Result<Server> {
         Ok(Server::new(self.0.with_single_cert(chain, key)?))
     }
 
@@ -174,22 +167,22 @@ impl<M: ez::Metrics> ServerBuilder<M, ez::ServerWithListener> {
     pub fn with_cert_resolver(
         self,
         resolver: std::sync::Arc<dyn ez::CertResolver>,
-    ) -> io::Result<Server<M>> {
+    ) -> io::Result<Server> {
         Ok(Server::new(self.0.with_cert_resolver(resolver)?))
     }
 }
 
 /// A WebTransport server that accepts new sessions.
-pub struct Server<M: ez::Metrics = ez::DefaultMetrics> {
-    inner: ez::Server<M>,
+pub struct Server {
+    inner: ez::Server,
     accept: FuturesUnordered<BoxFuture<'static, Result<h3::Request, ServerError>>>,
 }
 
-impl<M: ez::Metrics> Server<M> {
+impl Server {
     /// Wrap an underlying QUIC server, abstracting away the HTTP/3 handshake required for WebTransport.
     ///
     /// **Note**: The ALPN must be set to `h3`.
-    pub fn new(inner: ez::Server<M>) -> Self {
+    pub fn new(inner: ez::Server) -> Self {
         Self {
             inner,
             accept: Default::default(),
@@ -219,7 +212,7 @@ impl<M: ez::Metrics> Server<M> {
                 Some(res) = self.accept.next() => {
                     match res {
                         Ok(session) => return Ok(Some(session)),
-                        Err(err) => tracing::warn!("ignoring failed handshake: {}", err),
+                        Err(err) => tracing::warn!("ignoring failed handshake: {:#}", anyhow::Error::new(err)),
                     }
                 }
                 else => return Ok(None),

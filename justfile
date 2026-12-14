@@ -50,10 +50,24 @@ check-static:
 	# requires: cargo install cargo-sort
 	cargo sort --workspace --check
 
+	just check-python-docs
+
 	# Check JavaScript/TypeScript with biome
 	bun install
 	bun run check
 	bun run --filter '*' check
+	bun js/common/check-docs.ts
+
+# Check docstrings in the handwritten bindings, including public names re-exported from private modules.
+check-python-docs:
+	#!/usr/bin/env bash
+	set -eu
+	cd py/web-transport/python/web_transport
+	ruff check .
+	# Ruff skips D1 in private modules. Give their contents public filenames for this check.
+	for file in _[!_]*.py; do
+	    ruff check --config ../../pyproject.toml --stdin-filename "${file#_}" - < "$file"
+	done
 
 # Check every feature combination; slow, so the nightly workflow runs it instead of `just check`.
 check-powerset: check-lock
@@ -141,6 +155,10 @@ test-browser: harness-build
 # Build and exercise generated Swift bindings against the native macOS host library.
 test-swift:
 	./swift/scripts/check.sh
+
+# Compile a Swift release tarball as a path dependency for macOS and iOS.
+test-swift-package archive:
+	./swift/scripts/check-package.sh {{quote(archive)}}
 
 # Build and exercise the Linux Kotlin/JVM JAR, including its packaged native library.
 test-kotlin:

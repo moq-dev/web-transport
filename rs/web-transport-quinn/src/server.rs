@@ -203,6 +203,7 @@ impl Request {
         })
     }
 
+    /// Accept the request with 200 OK and no application protocol.
     pub async fn ok(self) -> Result<Session, ServerError> {
         self.respond(ConnectResponse::default()).await
     }
@@ -230,19 +231,6 @@ impl Request {
     /// Returns the underlying QUIC connection.
     pub fn conn(&self) -> &quinn::Connection {
         &self.conn
-    }
-
-    /// The remote peer's address.
-    #[deprecated(note = "use conn().remote_address() instead")]
-    pub fn remote_address(&self) -> std::net::SocketAddr {
-        self.conn.remote_address()
-    }
-
-    /// Returns the CONNECT request that was sent by the client.
-    ///
-    /// DEPRECATED: You can access this via the Deref impl.
-    pub fn connect(&self) -> &ConnectRequest {
-        &self.connect
     }
 }
 
