@@ -20,6 +20,7 @@ all-features = true
 qlog = ["noq/qlog"]
 
 [dependencies]
+anyhow = { workspace = true }
 bytes = "1"
 futures = "0.3"
 http = "1"
@@ -55,7 +56,6 @@ web-transport-trait = { workspace = true }
 jni = { version = "0.22", default-features = false }
 
 [dev-dependencies]
-anyhow = "1"
 # Independent peer and reference implementation for the crypto tests.
 aws-lc-rs = "1"
 clap = { version = "4", features = ["derive"] }

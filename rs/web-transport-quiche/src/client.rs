@@ -6,16 +6,16 @@ use crate::{ez, h3, Connection, Settings};
 /// An error returned when connecting to a WebTransport endpoint.
 #[derive(thiserror::Error, Debug, Clone)]
 pub enum ClientError {
-    #[error("io error: {0}")]
-    Io(Arc<std::io::Error>),
+    #[error("io error")]
+    Io(#[source] Arc<std::io::Error>),
 
-    #[error("connection error: {0}")]
+    #[error("connection error")]
     Connection(#[from] ez::ConnectionError),
 
-    #[error("settings error: {0}")]
+    #[error("settings error")]
     Settings(#[from] h3::SettingsError),
 
-    #[error("connect error: {0}")]
+    #[error("connect error")]
     Connect(#[from] h3::ConnectError),
 
     #[error("invalid URL: {0}")]

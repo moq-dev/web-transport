@@ -97,8 +97,11 @@ impl WebTransportError {
 
 // ---------------------------------------------------------------------------
 // Mapping from web-transport-quinn / quinn types to WebTransportError.
-// Mirrors `rs/web-transport-python/src/errors.rs`.
 // ---------------------------------------------------------------------------
+
+pub(crate) fn report(err: impl std::error::Error + Send + Sync + 'static) -> String {
+    format!("{:#}", anyhow::Error::new(err))
+}
 
 fn close_reason_string(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -145,15 +148,15 @@ pub fn map_connection_error(err: quinn::ConnectionError) -> WebTransportError {
 pub fn map_session_error(err: web_transport_quinn::SessionError) -> WebTransportError {
     match err {
         web_transport_quinn::SessionError::ConnectionError(ce) => map_connection_error(ce),
-        web_transport_quinn::SessionError::WebTransportError(ref wte) => match wte {
+        web_transport_quinn::SessionError::WebTransportError(wte) => match wte {
             web_transport_quinn::WebTransportError::Closed(code, reason) => {
                 WebTransportError::SessionClosedByPeer {
                     closed_by: "session".into(),
-                    code: Some(*code as u64),
-                    reason: reason.clone(),
+                    code: Some(code as u64),
+                    reason,
                 }
             }
-            _ => WebTransportError::protocol(wte.to_string()),
+            _ => WebTransportError::protocol(report(wte)),
         },
         web_transport_quinn::SessionError::SendDatagramError(sde) => map_send_datagram_error(sde),
     }
@@ -247,9 +250,9 @@ pub fn map_client_error(err: web_transport_quinn::ClientError) -> WebTransportEr
                     value: value.as_bytes().to_vec(),
                 })
                 .collect(),
-            detail: err.to_string(),
+            detail: report(err),
         },
-        _ => WebTransportError::Connect(err.to_string()),
+        _ => WebTransportError::Connect(report(err)),
     }
 }
 
@@ -263,9 +266,7 @@ pub fn map_server_error(err: web_transport_quinn::ServerError) -> WebTransportEr
         | web_transport_quinn::ServerError::ConnectError(_)
         | web_transport_quinn::ServerError::IoError(_)
         | web_transport_quinn::ServerError::Rustls(_)
-        | web_transport_quinn::ServerError::Crypto(_) => {
-            WebTransportError::protocol(err.to_string())
-        }
+        | web_transport_quinn::ServerError::Crypto(_) => WebTransportError::protocol(report(err)),
     }
 }
 

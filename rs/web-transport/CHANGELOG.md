@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Contextual errors now display only their own message. Follow `Error::source()`
+  to include the cause once in a full report.
+
 ## [0.9.6](https://github.com/moq-dev/web-transport/compare/web-transport-v0.9.5...web-transport-v0.9.6) - 2025-09-04
 
 ### Other

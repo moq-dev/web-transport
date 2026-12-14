@@ -55,8 +55,8 @@ pub enum ConnectError {
     #[error("invalid protocol header")]
     InvalidProtocol,
 
-    #[error("structured field error: {0}")]
-    StructuredFieldError(Arc<sfv::Error>),
+    #[error("structured field error")]
+    StructuredFieldError(#[source] Arc<sfv::Error>),
 
     #[error("frame too large")]
     FrameTooLarge,
@@ -69,8 +69,8 @@ pub enum ConnectError {
     #[error("invalid pseudo-header")]
     InvalidPseudoHeader,
 
-    #[error("io error: {0}")]
-    Io(Arc<std::io::Error>),
+    #[error("io error")]
+    Io(#[source] Arc<std::io::Error>),
 
     #[error("invalid http header value")]
     InvalidHttpHeaderValue,

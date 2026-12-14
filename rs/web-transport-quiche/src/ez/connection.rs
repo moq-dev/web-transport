@@ -76,7 +76,7 @@ impl ConnectionStats {
 /// An errors returned by [Connection].
 #[derive(Clone, Error, Debug)]
 pub enum ConnectionError {
-    #[error("quiche error: {0}")]
+    #[error("quiche error")]
     Quiche(#[from] quiche::Error),
 
     #[error("remote CONNECTION_CLOSE: code={0} reason={1}")]
