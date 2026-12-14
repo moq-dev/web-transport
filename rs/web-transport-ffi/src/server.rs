@@ -24,7 +24,8 @@ pub struct ServerConfig {
     pub private_key: Vec<u8>,
     #[uniffi(default = "[::]:4433")]
     pub bind: String,
-    pub congestion_control: CongestionControl,
+    #[uniffi(default = None)]
+    pub congestion_control: Option<CongestionControl>,
     #[uniffi(default = Some(30.0))]
     pub max_idle_timeout_secs: Option<f64>,
     #[uniffi(default = None)]
@@ -68,7 +69,7 @@ impl Server {
                 .transpose()
                 .map_err(|_| WebTransportError::invalid("invalid keep_alive_interval_secs"))?,
         );
-        match config.congestion_control {
+        match config.congestion_control.unwrap_or_default() {
             CongestionControl::Default => {}
             CongestionControl::Throughput => {
                 transport.congestion_controller_factory(Arc::new(

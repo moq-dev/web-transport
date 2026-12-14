@@ -77,10 +77,10 @@ __all__ = [
 _CongestionStr = Literal["default", "throughput", "low_latency"]
 
 
-def _congestion(value: _CongestionStr) -> _uniffi.CongestionControl:
+def _congestion(value: _CongestionStr) -> _uniffi.CongestionControl | None:
     """Translate the legacy string into a UniFFI ``CongestionControl`` enum."""
     if value == "default":
-        return _uniffi.CongestionControl.DEFAULT
+        return None
     if value == "throughput":
         return _uniffi.CongestionControl.THROUGHPUT
     if value == "low_latency":

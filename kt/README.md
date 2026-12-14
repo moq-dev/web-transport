@@ -11,13 +11,73 @@ See the [package and backend selection guide](../PACKAGE-SELECTION.md) for alter
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("dev.moq:web-transport:0.1.0")
+    implementation("dev.moq:web-transport:VERSION")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 }
 ```
 
 The library is built with Kotlin 2.4, so consumers compile with Kotlin 2.3 or newer.
 Android consumers need `minSdk` 24 or higher.
+
+## Echo client
+
+Call `echo` from a coroutine with an HTTPS URL. The peer should echo a
+bidirectional stream after FIN and accept a one-way stream and a datagram.
+
+```kotlin
+import uniffi.web_transport.Client
+import uniffi.web_transport.ClientConfig
+import uniffi.web_transport.WebTransportException
+
+suspend fun echo(url: String, config: ClientConfig = ClientConfig()) {
+    try {
+        Client(config).use { client ->
+            try {
+                client.connect(url).use { session ->
+                    try {
+                        val data = "hello".encodeToByteArray()
+                        val stream = session.openBi()
+                        stream.send.use { send ->
+                            stream.recv.use { recv ->
+                                send.write(data)
+                                send.finish()
+                                println(recv.readToEnd(1024uL).decodeToString())
+                            }
+                        }
+                        session.openUni().use { send ->
+                            send.write(data)
+                            send.finish()
+                        }
+                        if (data.size.toULong() <= session.maxDatagramSize()) {
+                            session.sendDatagram(data)
+                        }
+                    } finally {
+                        session.close(0u, "done")
+                        session.waitClosed()
+                    }
+                }
+            } finally {
+                client.close(0uL, "done")
+                client.waitClosed()
+            }
+        }
+    } catch (error: WebTransportException) {
+        println("WebTransport failed: $error")
+        throw error
+    }
+}
+```
+
+`use` calls the no-argument `close()` to release a native handle. Call
+`close(code, reason)` explicitly to signal shutdown before releasing the handle.
+Cancellation can interrupt `waitClosed()` before graceful shutdown completes.
+Transport failures throw `WebTransportException`. Datagrams are unreliable.
+`maxDatagramSize()` reports the current byte limit, which can grow as the path
+MTU is discovered. Python caches the first value.
+
+Omit `congestionControl` or pass `null` in `ClientConfig` or `ServerConfig` to
+use the transport default. An explicit choice such as
+`uniffi.web_transport.CongestionControl.THROUGHPUT` overrides it.
 
 ## Certificate verification
 
@@ -35,6 +95,17 @@ so minified apps need no rules of their own. If initialization has not succeeded
 for example because the provider was removed from the merged manifest and the
 library was first loaded by JNA, each new client retries it; a client built before
 it succeeds trusts the bundled Mozilla roots from webpki-roots instead and keeps them.
+
+To pin a self-signed certificate instead, obtain the leaf certificate from
+a trusted source and pass its DER bytes to `pinned`. Use the returned config
+with `echo`. The pin is the raw SHA-256 digest, not a hex string.
+
+```kotlin
+fun pinned(leafDer: ByteArray): ClientConfig {
+    val hash = java.security.MessageDigest.getInstance("SHA-256").digest(leafDer)
+    return ClientConfig(serverCertificateHashes = listOf(hash))
+}
+```
 
 ## Session lifetime
 
@@ -71,7 +142,7 @@ with loose build outputs removed from its runtime classpath. The smoke test
 checks JNA extraction, connects a loopback client/server on an ephemeral port,
 exchanges a bidirectional stream, and closes sessions and endpoints. Fresh test
 credentials live under `.tmp/` and are removed on exit; the loopback client
-disables certificate verification. No publishing or Android SDK is required.
+pins the generated certificate. No publishing or Android SDK is required.
 Other staged platform libraries are preserved. The release matrix and packaging
 remain separate.
 
