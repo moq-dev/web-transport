@@ -650,6 +650,7 @@ export default class Session implements WebTransport {
 	// QMux01 idle-timeout tracking (engaged once we've received the peer's params).
 	#lastRecvAt = Date.now();
 	#lastSendAt = Date.now();
+	#lastProbeAt = this.#lastRecvAt;
 	// Deadline bookkeeping for #idleActivityAt: the newest receive observed, the
 	// send last allowed to restart the deadline, and whether a send may restart it.
 	#recvSeen = 0;
@@ -1062,7 +1063,7 @@ export default class Session implements WebTransport {
 		if (timeoutMs === 0n) return;
 		// Poll at a fraction of the timeout — frequent enough to trigger pings on time
 		// but not so frequent it burns CPU on otherwise-quiet sessions.
-		const tickMs = Math.max(50, Number(timeoutMs) / 6);
+		const tickMs = Math.max(50, Number(timeoutMs) / 10);
 		this.#idleTimer = setInterval(() => this.#idleTick(Number(timeoutMs)), tickMs);
 	}
 
@@ -1099,7 +1100,7 @@ export default class Session implements WebTransport {
 		}
 		const now = Date.now();
 		if (now - this.#idleActivityAt() > timeoutMs) {
-			// No frames have been sent or received within the negotiated limit. Abnormal:
+			// No qualifying activity within the negotiated limit. Abnormal:
 			// without a rejection this is indistinguishable from a graceful close(), which
 			// also settles with closeCode 0.
 			this.#closeReason ??= new Error("idle timeout");
@@ -1107,9 +1108,14 @@ export default class Session implements WebTransport {
 			this.#transportClose();
 			return;
 		}
-		// Keep-alive: nudge the peer when our outbound side has been silent for a third
-		// of the timeout. Any frame counts as activity, so this only fires when truly idle.
-		if (now - this.#lastSendAt > timeoutMs / 3) {
+		// Probe a silent receiver even while we send. A busy 0.7.x sender also
+		// needs us to ping on outbound silence because it never probes us.
+		const probeAfter = (timeoutMs * 3) / 10;
+		if (
+			now - Math.max(this.#lastRecvAt, this.#lastProbeAt) >= probeAfter ||
+			now - Math.max(this.#lastSendAt, this.#lastProbeAt) >= timeoutMs / 3
+		) {
+			this.#lastProbeAt = now;
 			const seq = this.#nextPingSeq;
 			// Monotonic (never wraps within a session's life): the draft-02
 			// strictly-increasing rule requires it, and it must not wrap earlier

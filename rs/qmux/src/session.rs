@@ -1211,8 +1211,8 @@ mod writer_final_size_tests {
 /// deadline and fire a spurious close. It reads the `last_recv_at` / `last_send_at`
 /// timestamps the reader and writer publish and:
 ///
-///  - enqueues a `QX_PING` on the control lane once we've been silent on send for a
-///    third of the idle window (the keep-alive cadence), and
+///  - enqueues a `QX_PING` after 3/10 of the idle window without receiving or
+///    a third without sending, and
 ///  - closes the session once a full idle window passes with no activity that counts
 ///    (see [`IdleActivity`]), deferred by at most one extra window while the reader or
 ///    writer is backpressured — that's evidence the peer is alive and we simply can't
@@ -1335,9 +1335,17 @@ impl TimerState {
         // the timer with nothing to do.
         let idle_ms = self.idle_timeout_ms.load(Ordering::Acquire);
         let idle = (idle_ms != 0).then(|| std::time::Duration::from_millis(idle_ms));
-        // Keep-alive cadence: a third of the idle window, clamped so a tiny timeout
-        // doesn't yield a zero-duration interval.
-        let keepalive_every = idle.map(|_| std::time::Duration::from_millis((idle_ms / 3).max(1)));
+        // Probe a silent receiver even while we send. A busy 0.7.x sender also
+        // needs us to ping on outbound silence because it never probes us.
+        let ping_deadline = |last_ping_ms: u64| {
+            idle.map(|idle| {
+                let after = |clock: &AtomicU64, interval: std::time::Duration| {
+                    instant_at(self.base, clock.load(Ordering::Acquire).max(last_ping_ms))
+                        + interval.max(std::time::Duration::from_millis(1))
+                };
+                after(&self.last_recv_at, idle / 10 * 3).min(after(&self.last_send_at, idle / 3))
+            })
+        };
         // RTT cadence, independent of the idle timeout: a peer may disable the
         // timeout and still want latency reported.
         let rtt_every = rtt_cadence(self.rtt_interval);
@@ -1356,14 +1364,6 @@ impl TimerState {
 
         loop {
             let last_activity = instant_at(self.base, self.observe_activity(&mut activity));
-            // Keep-alive is activity-gated: only silence on send makes one due.
-            let ping_ref = instant_at(
-                self.base,
-                self.last_send_at.load(Ordering::Acquire).max(last_ping_ms),
-            );
-            // RTT probing is not gated that way. An application that is actively
-            // sending is exactly when latency matters, and it is also when the
-            // keep-alive never fires, so measure off the last ping alone.
             let rtt_ref = instant_at(self.base, last_ping_ms);
 
             // While deferring, wait out the remaining grace rather than the (stale)
@@ -1373,7 +1373,7 @@ impl TimerState {
                     Some(since) => since + idle,
                     None => last_activity + idle,
                 }),
-                keepalive_every.map(|every| ping_ref + every),
+                ping_deadline(last_ping_ms),
                 rtt_every.map(|every| rtt_ref + every),
             ];
             let wake = deadlines
@@ -1390,11 +1390,11 @@ impl TimerState {
 
             let now = tokio::time::Instant::now();
 
-            // Keep-alive ping: due once we've been silent on send for `ping_every`.
+            // Both clocks may have advanced while the timer slept.
             // Skip the actual enqueue while the writer is wedged — a ping can't get
             // out anyway, and we mustn't pile them behind a stalled socket — but
             // still advance the marker so we don't spin.
-            let ping_due = keepalive_every.is_some_and(|every| now >= ping_ref + every)
+            let ping_due = ping_deadline(last_ping_ms).is_some_and(|deadline| now >= deadline)
                 || rtt_every.is_some_and(|every| now >= rtt_ref + every);
             if ping_due {
                 if !self.writer_backpressured.load(Ordering::Acquire) {
@@ -5772,7 +5772,9 @@ mod ping_backpressure_tests {
 }
 
 #[cfg(test)]
-mod credit_update_tests {
+mod scripted_tests {
+    mod idle;
+
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 

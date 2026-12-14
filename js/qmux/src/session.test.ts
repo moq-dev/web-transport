@@ -972,6 +972,37 @@ describe("Session integration (scripted peer)", () => {
 				expect(await session.closed).toEqual({ closeCode: 0, reason: "" });
 			});
 
+			test("a one-way sender probes a quiet receiver", async () => {
+				const { session, peer } = connect({ maxIdleTimeout: 500n });
+				await session.ready;
+				peer.send({ type: "transport_parameters", params: peerParams() });
+				const writer = (await session.createUnidirectionalStream()).getWriter();
+				for (let sequence = 0n; sequence < 10n; sequence++) {
+					for (let i = 0; i < 3; i++) {
+						await writer.write(new Uint8Array([i]));
+						await advance(50);
+					}
+					expect(peer.received()).toContainEqual({ type: "ping_request", sequence });
+					peer.send({ type: "ping_response", sequence });
+				}
+				session.close();
+				await session.closed;
+			});
+
+			test("a quiet receiver pings a one-way sender", async () => {
+				const { session, peer } = connect({ maxIdleTimeout: 300n });
+				await session.ready;
+				peer.send({ type: "transport_parameters", params: peerParams() });
+				// A 0.7.x sender never probes while busy and needs to hear from us.
+				for (let i = 0; i < 4; i++) {
+					peer.send({ type: "datagram", data: new Uint8Array([i]) });
+					await advance(25);
+				}
+				expect(peer.has("ping_request")).toBe(true);
+				session.close();
+				await session.closed;
+			});
+
 			test("a silent peer idle-closes even while our own writes land", async () => {
 				// The dead-peer case: nothing ever arrives again, but the socket still
 				// accepts everything we send. Our own keep-alive pings advance the send
