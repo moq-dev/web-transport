@@ -39,7 +39,7 @@ async fn flush_and_shutdown_complete_after_returning_pending() -> Result<()> {
         .context("server has no local address")?;
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.context("server accept")?;
+        let request = server.accept().await?.context("server accept")?;
         let session = request.ok().await.context("server session")?;
         let mut recv = session.accept_uni().await.context("accept stream")?;
         let data = recv.read_all(1024).await.context("read stream")?;

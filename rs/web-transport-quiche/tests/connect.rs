@@ -50,7 +50,7 @@ async fn spawn_server(bind: SocketAddr) -> Result<(SocketAddr, tokio::task::Join
         .context("server has no local address")?;
 
     let handle = tokio::spawn(async move {
-        if let Some(request) = server.accept().await {
+        if let Some(request) = server.accept().await.expect("server accept") {
             if let Ok(session) = request.ok().await {
                 let _ = session.closed().await;
             }
@@ -161,7 +161,7 @@ async fn connect_response_and_rejection_preserve_headers() -> Result<()> {
         let addr = *server.local_addrs().first().context("no server address")?;
         let url = Url::parse(&format!("https://127.0.0.1:{}/", addr.port()))?;
         let serving = async {
-            let request = server.accept().await.context("no request")?;
+            let request = server.accept().await?.context("no request")?;
             let response = ConnectResponse::new(status)
                 .with_header(SET_COOKIE, HeaderValue::from_static("a=1"))
                 .with_header(SET_COOKIE, HeaderValue::from_static("b=2"))

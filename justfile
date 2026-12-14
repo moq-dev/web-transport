@@ -23,6 +23,10 @@ lint:
 check-static:
 	quest check
 
+	# Local Markdown links and anchors must resolve; quest check covers quest/.
+	# Absolute links into this repository's main branch, which published READMEs need, are checked against the checkout.
+	git ls-files -z '*.md' ':!:quest/' | xargs -0 lychee --offline --include-fragments --no-progress --remap '^https://github\.com/moq-dev/web-transport/(blob|tree)/main/ file://{{ justfile_directory() }}/'
+
 	# Make sure the formatting is correct.
 	cargo fmt --all --check
 
@@ -74,8 +78,11 @@ test-rust:
 
 [private]
 test-js:
+	# `check` installs too, but the tests also run on their own.
+	bun install
 	bun run --cwd js/qmux test
 	bun run --cwd js/qmux test:interop
+	bun run --cwd js/web-socket-stream test
 
 	# The Node polyfill's tests load its native module.
 	bun run --cwd js/web-transport build
