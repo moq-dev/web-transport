@@ -57,7 +57,7 @@ async fn pair() -> Result<(
         .context("server has no local address")?;
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.context("no connection")?;
+        let request = server.accept().await?.context("no connection")?;
         anyhow::Ok(request.ok().await?)
     });
 

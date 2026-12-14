@@ -65,7 +65,7 @@ async fn spawn_server(
     let (tx, rx) = tokio::sync::oneshot::channel();
 
     let handle = tokio::spawn(async move {
-        if let Some(request) = server.accept().await {
+        if let Some(request) = server.accept().await.expect("server accept") {
             let _ = tx.send(request.conn().server_name());
 
             if let Ok(session) = request.ok().await {
@@ -239,7 +239,7 @@ async fn server_name_reaches_cert_resolver() -> Result<()> {
         .context("server has no local address")?;
 
     let handle = tokio::spawn(async move {
-        if let Some(request) = server.accept().await {
+        if let Some(request) = server.accept().await.expect("server accept") {
             if let Ok(session) = request.ok().await {
                 let _ = session.closed().await;
             }

@@ -32,21 +32,29 @@ use web_transport_quiche::{ClientBuilder, Connection, ServerBuilder, Settings};
 #[derive(Default)]
 struct FlagWaker {
     woken: AtomicBool,
+    notify: tokio::sync::Notify,
 }
 
 impl FlagWaker {
     fn woken(&self) -> bool {
         self.woken.load(Ordering::SeqCst)
     }
+
+    /// Resolves once the waker has been woken, even if that already happened.
+    async fn wait(&self) {
+        self.notify.notified().await
+    }
 }
 
 impl Wake for FlagWaker {
     fn wake(self: Arc<Self>) {
         self.woken.store(true, Ordering::SeqCst);
+        self.notify.notify_one();
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
         self.woken.store(true, Ordering::SeqCst);
+        self.notify.notify_one();
     }
 }
 
@@ -90,7 +98,11 @@ async fn abandoned_accepters_release_their_wakers() -> Result<()> {
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<(Connection, Vec<Arc<FlagWaker>>)>();
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.expect("a connection");
+        let request = server
+            .accept()
+            .await
+            .expect("server accept")
+            .expect("a connection");
         let session = request.ok().await.expect("an established session");
 
         // Each iteration is a distinct task's worth of waker, registered by a single
@@ -169,7 +181,11 @@ async fn concurrent_accept_wakes_every_accepter() -> Result<()> {
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.expect("a connection");
+        let request = server
+            .accept()
+            .await
+            .expect("server accept")
+            .expect("a connection");
         let session = request.ok().await.expect("an established session");
 
         // The first accepter registers, then parks. No stream can have arrived yet:
@@ -244,7 +260,11 @@ async fn two_tasks_can_accept_concurrently() -> Result<()> {
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.expect("a connection");
+        let request = server
+            .accept()
+            .await
+            .expect("server accept")
+            .expect("a connection");
         let session = request.ok().await.expect("an established session");
 
         // Two accepters on two clones, exactly as an application would fan out.
@@ -309,7 +329,11 @@ async fn a_departing_accepter_does_not_strand_the_others() -> Result<()> {
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.expect("a connection");
+        let request = server
+            .accept()
+            .await
+            .expect("server accept")
+            .expect("a connection");
         let session = request.ok().await.expect("an established session");
 
         // A parks first.
@@ -334,13 +358,9 @@ async fn a_departing_accepter_does_not_strand_the_others() -> Result<()> {
         registered_tx.send(()).expect("client is listening");
 
         // Nothing here polls the accept path again: A has to be woken by the arrival.
-        for _ in 0..500 {
-            if a.woken() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(a.woken(), "the remaining accepter was never woken");
+        timeout(Duration::from_secs(10), a.wait())
+            .await
+            .expect("the remaining accepter was never woken");
 
         done_tx.send(()).expect("client is listening");
     });

@@ -81,7 +81,7 @@ async fn writing_to_a_stopped_stream_returns_the_stop_code() -> Result<()> {
     let (mut server, addr) = start_server()?;
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.context("server accept")?;
+        let request = server.accept().await?.context("server accept")?;
         let session = request.ok().await.context("server session")?;
 
         let mut send = session.open_uni().await.context("server open_uni")?;

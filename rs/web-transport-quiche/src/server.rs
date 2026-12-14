@@ -204,10 +204,13 @@ impl<M: ez::Metrics> Server<M> {
     /// Accept a new WebTransport session [h3::Request] from a client.
     ///
     /// Returns [h3::Request] which allows the server to inspect the URL and decide whether to accept or reject the session.
-    pub async fn accept(&mut self) -> Option<h3::Request> {
+    /// A listener failure stops all listeners and returns the error once.
+    /// Returns `Ok(None)` when the server has shut down.
+    pub async fn accept(&mut self) -> io::Result<Option<h3::Request>> {
         loop {
             tokio::select! {
-                Some(incoming) = self.inner.accept() => {
+                Some(incoming) = async { self.inner.accept().await.transpose() } => {
+                    let incoming = incoming.inspect_err(|_| self.accept.clear())?;
                     self.accept.push(Box::pin(async move {
                         let conn = incoming.accept().await?;
                         h3::Request::accept(conn).await
@@ -215,11 +218,11 @@ impl<M: ez::Metrics> Server<M> {
                 }
                 Some(res) = self.accept.next() => {
                     match res {
-                        Ok(session) => return Some(session),
+                        Ok(session) => return Ok(Some(session)),
                         Err(err) => tracing::warn!("ignoring failed handshake: {}", err),
                     }
                 }
-                else => return None,
+                else => return Ok(None),
             }
         }
     }

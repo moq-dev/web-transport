@@ -119,7 +119,7 @@ async fn spawn_server(
     let (tx, rx) = tokio::sync::oneshot::channel();
 
     let handle = tokio::spawn(async move {
-        if let Some(request) = server.accept().await {
+        if let Some(request) = server.accept().await.expect("server accept") {
             let certs = request.conn().peer_certificates();
             let _ = tx.send(certs);
 
@@ -408,7 +408,8 @@ async fn client_cert_required_survives_verify_peer_setting() -> Result<()> {
         .first()
         .context("server has no local address")?;
 
-    let handle = tokio::spawn(async move { server.accept().await.is_some() });
+    let handle =
+        tokio::spawn(async move { server.accept().await.expect("server accept").is_some() });
 
     let url = url_for(addr)?;
     let client_bind = loopback_for(addr);

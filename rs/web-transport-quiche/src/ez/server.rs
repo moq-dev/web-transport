@@ -336,10 +336,8 @@ impl Incoming {
 
 /// A QUIC server that accepts new connections.
 pub struct Server<M: Metrics = DefaultMetrics> {
-    accept: mpsc::Receiver<Incoming>,
+    accept: mpsc::Receiver<io::Result<Incoming>>,
     local_addrs: Vec<SocketAddr>,
-    // Cancels socket tasks when dropped.
-    _tasks: JoinSet<io::Result<()>>,
     _metrics: PhantomData<M>,
 }
 
@@ -351,25 +349,40 @@ impl<M: Metrics> Server<M> {
     ) -> Self {
         let mut tasks = JoinSet::default();
 
-        let accept = mpsc::channel(sockets.len());
-
+        let (tx, accept) = mpsc::channel(sockets.len());
         for socket in sockets {
-            let accept = accept.0.clone();
-            // TODO close all when one errors
-            tasks.spawn(Self::run_socket(socket, accept, keep_alive));
+            tasks.spawn(Self::run_socket(socket, tx.clone(), keep_alive));
         }
 
+        // Supervise listeners even while the application isn't polling accept.
+        tokio::spawn(async move {
+            loop {
+                let result = tokio::select! {
+                    _ = tx.closed() => return,
+                    result = tasks.join_next() => result,
+                };
+                let err = match result {
+                    None => return,
+                    Some(Ok(Ok(()))) => continue,
+                    Some(Ok(Err(err))) => err,
+                    Some(Err(err)) => err.into(),
+                };
+                tasks.shutdown().await;
+                let _ = tx.send(Err(err)).await;
+                return;
+            }
+        });
+
         Self {
-            accept: accept.1,
+            accept,
             local_addrs,
             _metrics: PhantomData,
-            _tasks: tasks,
         }
     }
 
     async fn run_socket(
         socket: tokio_quiche::QuicConnectionStream<M>,
-        accept: mpsc::Sender<Incoming>,
+        accept: mpsc::Sender<io::Result<Incoming>>,
         keep_alive: Option<Duration>,
     ) -> io::Result<()> {
         let mut rx = socket.into_inner();
@@ -389,7 +402,7 @@ impl<M: Metrics> Server<M> {
                 driver: state,
             };
 
-            if accept.send(incoming).await.is_err() {
+            if accept.send(Ok(incoming)).await.is_err() {
                 return Ok(());
             }
         }
@@ -399,9 +412,10 @@ impl<M: Metrics> Server<M> {
 
     /// Accept a new QUIC [Incoming] from a client.
     ///
-    /// Returns `None` when the server is shutting down.
-    pub async fn accept(&mut self) -> Option<Incoming> {
-        self.accept.recv().await
+    /// A listener failure stops all listeners and returns the error once.
+    /// Returns `Ok(None)` when the server has shut down.
+    pub async fn accept(&mut self) -> io::Result<Option<Incoming>> {
+        self.accept.recv().await.transpose()
     }
 
     /// Returns the local addresses of all listeners.
@@ -409,3 +423,6 @@ impl<M: Metrics> Server<M> {
         &self.local_addrs
     }
 }
+
+#[cfg(test)]
+mod test;
