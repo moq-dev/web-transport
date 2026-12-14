@@ -415,11 +415,9 @@ impl AsyncRead for RecvStream {
         let res = self.poll_read_chunk(&waiter, buf.remaining());
         self.parked.settle(&res);
 
-        match ready!(res) {
-            Ok(Some(chunk)) => buf.put_slice(&chunk),
-            Ok(None) => {}
-            Err(e) => return Poll::Ready(Err(io::Error::other(e.to_string()))),
-        };
+        if let Some(chunk) = ready!(res).map_err(io::Error::other)? {
+            buf.put_slice(&chunk);
+        }
         Poll::Ready(Ok(()))
     }
 }

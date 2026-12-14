@@ -103,8 +103,8 @@ pub enum SettingsError {
     #[error("invalid SETTINGS_WT_ENABLED: {0}")]
     InvalidWtEnabled(u64),
 
-    #[error("io error: {0}")]
-    Io(Arc<std::io::Error>),
+    #[error("io error")]
+    Io(#[source] Arc<std::io::Error>),
 }
 
 impl From<std::io::Error> for SettingsError {

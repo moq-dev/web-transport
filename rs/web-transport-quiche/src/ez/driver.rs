@@ -1012,7 +1012,12 @@ impl tokio_quiche::ApplicationOverQuic for Driver {
             let reason = String::from_utf8_lossy(&peer.reason).to_string();
             ConnectionError::Remote(peer.error_code, reason)
         } else if let Err(err) = connection_result {
-            ConnectionError::Unknown(err.to_string())
+            ConnectionError::Unknown(
+                anyhow::Chain::new(err.as_ref())
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(": "),
+            )
         } else {
             ConnectionError::Unknown("no error message".to_string())
         };

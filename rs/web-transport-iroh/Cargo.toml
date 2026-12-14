@@ -19,6 +19,7 @@ portmapper = ["iroh/portmapper"]
 qlog = ["iroh/qlog"]
 
 [dependencies]
+anyhow = { workspace = true }
 bytes = "1"
 http = "1"
 iroh = { version = "1", default-features = false, features = ["fast-apple-datapath"] }

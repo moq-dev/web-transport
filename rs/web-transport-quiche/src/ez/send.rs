@@ -3,7 +3,7 @@ use std::{
     collections::VecDeque,
     io,
     pin::Pin,
-    task::{ready, Context, Poll, Waker},
+    task::{Context, Poll, Waker},
 };
 use tokio_quiche::quiche::{self};
 
@@ -546,10 +546,7 @@ impl AsyncWrite for SendStream {
         let res = self.poll_write_buf(&waiter, &mut buf);
         self.parked.settle(&res);
 
-        match ready!(res) {
-            Ok(n) => Poll::Ready(Ok(n)),
-            Err(e) => Poll::Ready(Err(io::Error::other(e.to_string()))),
-        }
+        res.map_err(io::Error::other)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), io::Error>> {
@@ -557,7 +554,7 @@ impl AsyncWrite for SendStream {
         let res = self.poll_flushed(&waiter);
         self.parked.settle(&res);
 
-        res.map_err(|e| io::Error::other(e.to_string()))
+        res.map_err(io::Error::other)
     }
 
     fn poll_shutdown(
@@ -567,18 +564,18 @@ impl AsyncWrite for SendStream {
         match self.is_finished() {
             Ok(false) => {
                 if let Err(e) = self.finish() {
-                    return Poll::Ready(Err(io::Error::other(e.to_string())));
+                    return Poll::Ready(Err(io::Error::other(e)));
                 }
             }
             Ok(true) => {}
-            Err(e) => return Poll::Ready(Err(io::Error::other(e.to_string()))),
+            Err(e) => return Poll::Ready(Err(io::Error::other(e))),
         }
 
         let waiter = self.parked.hold(cx);
         let res = self.poll_closed(&waiter);
         self.parked.settle(&res);
 
-        res.map_err(|e| io::Error::other(e.to_string()))
+        res.map_err(io::Error::other)
     }
 }
 

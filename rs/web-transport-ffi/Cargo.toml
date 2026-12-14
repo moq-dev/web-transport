@@ -23,6 +23,7 @@ name = "uniffi-bindgen"
 path = "./uniffi-bindgen.rs"
 
 [dependencies]
+anyhow = { workspace = true }
 bytes = "1"
 http = "1"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio"] }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Error messages include the full Rust source chain so nested causes remain visible.
+
 ## [0.0.9](https://github.com/moq-dev/web-transport/compare/web-transport-node-v0.0.8...web-transport-node-v0.0.9) - 2026-11-23
 
 ### Added

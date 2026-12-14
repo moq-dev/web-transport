@@ -218,11 +218,11 @@ pub enum CapsuleError {
     #[error("unknown capsule type: {0:?}")]
     UnknownType(VarInt),
 
-    #[error("varint decode error: {0:?}")]
+    #[error("varint decode error")]
     VarInt(#[from] VarIntUnexpectedEnd),
 
-    #[error("io error: {0}")]
-    Io(Arc<std::io::Error>),
+    #[error("io error")]
+    Io(#[source] Arc<std::io::Error>),
 }
 
 impl From<std::io::Error> for CapsuleError {

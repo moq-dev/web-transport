@@ -7,7 +7,7 @@ pub enum SettingsError {
     #[error("quic stream was closed early")]
     UnexpectedEnd,
 
-    #[error("protocol error: {0}")]
+    #[error("protocol error")]
     ProtoError(#[from] web_transport_proto::SettingsError),
 
     #[error("WebTransport is not supported")]
