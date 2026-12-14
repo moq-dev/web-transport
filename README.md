@@ -50,7 +50,7 @@ The Rust workspace contains these crates under [`rs/`](rs/):
 
 ## Language bindings
 
-Built from `rs/web-transport-ffi` via UniFFI; all three release workflows fire from a single `web-transport-ffi-v*` tag.
+UniFFI generates the bindings from `rs/web-transport-ffi`. Each `web-transport-ffi-v*` tag triggers two release workflows, one for Python and one shared by Kotlin and Swift.
 
 | Language | Package                                                                      | Source       |
 |----------|------------------------------------------------------------------------------|--------------|
