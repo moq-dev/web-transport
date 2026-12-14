@@ -20,9 +20,10 @@ use url::Url;
 use web_transport_proto::{ConnectRequest, ConnectResponse, Settings};
 use web_transport_trait::{RecvStream, SendStream, Session as _};
 
-/// The ALPN for HTTP/3 over QMux draft-01.
 // Bound each SETTINGS or CONNECT message in this example.
 const MAX_HANDSHAKE_SIZE: usize = 64 * 1024;
+
+/// The ALPN for HTTP/3 over QMux draft-01.
 const H3QX_ALPN: &str = "h3qx-01";
 
 #[tokio::main]
