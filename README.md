@@ -72,9 +72,10 @@ CI runs no checks on pull requests. Before pushing a change that can affect a bi
 
 ## Quests
 
-Development plans live in [`quest/`](quest/README.md). Enter `nix develop` to
-use the pinned Quest CLI, then run `quest guide` for the workflow. Without
-entering the shell, use `nix run .#quest -- guide`.
+Development plans live in [`quest/`](quest/README.md). Install
+[Quest](https://github.com/kixel-ai/quest/blob/main/SETUP.md) on `PATH` before
+entering `nix develop`, then run `quest guide` for the workflow.
+To read the guide at the locked revision, use `nix run .#quest -- guide`.
 
 Restart your agent session after setup to load the quest skills. Use
 `$quest-plan` in Codex or `/quest-plan` in Claude Code to plan work, and
