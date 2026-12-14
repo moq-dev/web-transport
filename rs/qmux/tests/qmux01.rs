@@ -171,8 +171,8 @@ async fn qmux01_ping_keeps_idle_session_alive() {
     let mut config = Config::new(Version::QMux01);
     config.max_idle_timeout = 150;
 
-    let ta = Stream::new(a, config.version, config.max_record_size);
-    let tb = Stream::new(b, config.version, config.max_record_size);
+    let ta = Stream::new(a, config.version, config.max_record_size).unwrap();
+    let tb = Stream::new(b, config.version, config.max_record_size).unwrap();
     let (client, server) = tokio::join!(
         Session::connect(ta, config.clone()),
         Session::accept(tb, config),
@@ -260,8 +260,8 @@ async fn qmux01_silent_peer_is_idle_closed() {
 
     let mut config = Config::new(Version::QMux01);
     config.max_idle_timeout = 150;
-    let ta = Stream::new(client_io, config.version, config.max_record_size);
-    let tb = Stream::new(server_io, config.version, config.max_record_size);
+    let ta = Stream::new(client_io, config.version, config.max_record_size).unwrap();
+    let tb = Stream::new(server_io, config.version, config.max_record_size).unwrap();
     let (client, server) = tokio::join!(
         Session::connect(ta, config.clone()),
         Session::accept(tb, config),

@@ -22,11 +22,17 @@ async fn pair() -> (Session, Session) {
     let cfg = config();
     let server = tokio::spawn({
         let cfg = cfg.clone();
-        Session::accept(Stream::new(b, cfg.version, cfg.max_record_size), cfg)
+        Session::accept(
+            Stream::new(b, cfg.version, cfg.max_record_size).unwrap(),
+            cfg,
+        )
     });
-    let client = Session::connect(Stream::new(a, cfg.version, cfg.max_record_size), cfg)
-        .await
-        .unwrap();
+    let client = Session::connect(
+        Stream::new(a, cfg.version, cfg.max_record_size).unwrap(),
+        cfg,
+    )
+    .await
+    .unwrap();
     (client, server.await.unwrap().unwrap())
 }
 
