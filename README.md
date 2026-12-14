@@ -47,7 +47,6 @@ The Rust workspace contains these crates under [`rs/`](rs/):
 - [@moq/qmux](js/qmux) implements QMux over WebSockets.
 - [@moq/web-socket-stream](js/web-socket-stream) provides a WebSocketStream ponyfill and polyfill.
 - [@moq/web-transport](js/web-transport) provides a Node.js WebTransport client and server through the native Node bridge.
-- [web-demo](js/web-demo) is the browser demo.
 
 ## Language bindings
 
