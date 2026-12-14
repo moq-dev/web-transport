@@ -64,12 +64,7 @@ async fn check_codes(session: &Session, peer: &Peer, cases: &[(u64, Option<u32>)
             );
         }
 
-        // A reset can be consumed, so exercise the traits on fresh streams.
-        let (mut send, mut recv) = session.open_bi().await.unwrap();
-        send.write_all(b"x").await.unwrap();
-        let (mut tx, mut rx) = peer.accept_bi().await.unwrap();
-        rx.stop(code).unwrap();
-        tx.reset(code).unwrap();
+        // A second waiter must still observe the peer's stop and reset.
         let stopped = send.closed().await.unwrap_err();
         let reset = recv.closed().await.unwrap_err();
         if let Some(app) = expected {

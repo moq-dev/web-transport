@@ -42,8 +42,8 @@ Quinn, Noq and Iroh also expose `stopped()` and `received_reset()`. These return
 `Ok(Some(code))` for the peer's code and `Ok(None)` for a clean finish. A local
 `stop()` can also make `received_reset()` return `Ok(None)`. The corresponding
 `StoppedError` or `ResetError` distinguishes `SessionError` from `InvalidCode`,
-which carries the original QUIC value. Raw QUIC sessions pass through 32-bit
-codes and also recognize mapped codes from older peers.
+which carries the original QUIC value. In raw QUIC sessions, Quinn, Noq and Iroh
+pass through 32-bit codes and also recognize mapped codes from older peers.
 
 ## Receive defaults
 

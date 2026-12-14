@@ -433,6 +433,27 @@ fn notification_racing_with_send_retirement_is_harmless() {
 }
 
 #[test]
+fn close_preserves_pending_read() {
+    let mut pair = Pair::new();
+    let mut driver = driver(true);
+    let id = StreamId::CLIENT_BI;
+    let waiter = Waiter::noop();
+    pair.client.stream_send(id.into(), b"data", false).unwrap();
+    pair.pump();
+    driver.read(&mut pair.server).unwrap();
+    let Poll::Ready(Ok((_, _, state))) = driver.state.lock().poll_accept_bi(&waiter) else {
+        panic!("stream not accepted");
+    };
+    let mut recv = crate::ez::RecvStream::new(id, state, driver.state.clone());
+    assert!(recv.poll_read_chunk(&waiter, 4).is_pending());
+    assert!(recv.poll_closed(&waiter).is_pending());
+    let _ = driver.poll(&waiter, &mut pair.server);
+    assert!(
+        matches!(recv.poll_read_chunk(&waiter, 4), Poll::Ready(Ok(Some(bytes))) if bytes == b"data"[..])
+    );
+}
+
+#[test]
 fn close_observes_reset_with_unread_data() {
     for already_reset in [false, true] {
         let mut pair = Pair::new();

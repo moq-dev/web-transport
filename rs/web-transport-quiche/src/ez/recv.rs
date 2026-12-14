@@ -29,8 +29,9 @@ pub(super) struct RecvState {
     // The amount of data that should be queued.
     max: usize,
 
-    // The driver wakes up the application when data is available.
+    // A close poll can overlap a pending read.
     blocked: Option<Waker>,
+    closing: Option<Waker>,
 
     // Set when STREAM_FIN
     fin: bool,
@@ -58,6 +59,7 @@ impl RecvState {
             queued: Default::default(),
             max: 0,
             blocked: None,
+            closing: None,
             fin: false,
             reset: None,
             stop: None,
@@ -98,8 +100,6 @@ impl RecvState {
         }
 
         self.max = max;
-        // A stream has a single reader, so one slot is enough here — unlike the
-        // connection-wide lists, which every stream and accepter parks on.
         self.blocked = Some(waiter.waker().clone());
 
         Poll::Pending
@@ -113,17 +113,19 @@ impl RecvState {
         } else if let Some(stop) = self.stop {
             Poll::Ready(Err(StreamError::Stop(stop)))
         } else {
-            // Supersede any cancelled read without asking for more bytes.
-            self.max = 0;
-            self.blocked = Some(waiter.waker().clone());
+            self.closing = Some(waiter.waker().clone());
             Poll::Pending
         }
     }
 
+    fn take_waiters(&mut self) -> [Option<Waker>; 2] {
+        [self.blocked.take(), self.closing.take()]
+    }
+
     #[must_use = "wake the driver"]
-    pub fn flush(&mut self, qconn: &mut QuicheConnection) -> quiche::Result<Option<Waker>> {
+    pub fn flush(&mut self, qconn: &mut QuicheConnection) -> quiche::Result<[Option<Waker>; 2]> {
         if self.reset.is_some() {
-            return Ok(self.blocked.take());
+            return Ok(self.take_waiters());
         }
 
         if let Some(code) = self.stop {
@@ -136,7 +138,7 @@ impl RecvState {
                 Err(e) => return Err(e),
             }
             self.closed = true;
-            return Ok(self.blocked.take());
+            return Ok(self.take_waiters());
         }
 
         let mut changed = false;
@@ -175,7 +177,7 @@ impl RecvState {
 
                         self.fin = true;
                         self.closed = true;
-                        return Ok(self.blocked.take());
+                        return Ok(self.take_waiters());
                     }
                 }
                 Err(quiche::Error::Done) => {
@@ -184,7 +186,7 @@ impl RecvState {
 
                         self.fin = true;
                         self.closed = true;
-                        return Ok(self.blocked.take());
+                        return Ok(self.take_waiters());
                     }
                     break;
                 }
@@ -193,22 +195,22 @@ impl RecvState {
 
                     self.reset = Some(code);
                     self.closed = true;
-                    return Ok(self.blocked.take());
+                    return Ok(self.take_waiters());
                 }
                 Err(e) => return Err(e),
             }
         }
 
         if changed {
-            Ok(self.blocked.take())
+            Ok([self.blocked.take(), None])
         } else {
             // Don't wake up the application if nothing was received.
-            Ok(None)
+            Ok([None, None])
         }
     }
 
     pub fn waiting_for_close(&self) -> bool {
-        self.max == 0 && self.blocked.is_some()
+        self.closing.is_some()
     }
 
     pub fn is_closed(&self) -> bool {
@@ -282,9 +284,19 @@ impl RecvStream {
         waiter: &Waiter,
         max: usize,
     ) -> Poll<Result<Option<Bytes>, StreamError>> {
-        if let Poll::Ready(res) = self.state.lock().poll_read_chunk(waiter, max) {
+        let mut state = self.state.lock();
+        if let Poll::Ready(res) = state.poll_read_chunk(waiter, max) {
+            // FIN becomes observable to a close waiter when the last chunk drains.
+            if state.fin && state.queued.is_empty() {
+                let closing = state.closing.take();
+                drop(state);
+                if let Some(waker) = closing {
+                    waker.wake();
+                }
+            }
             return Poll::Ready(res);
         }
+        drop(state);
 
         self.request_recv(waiter)
     }

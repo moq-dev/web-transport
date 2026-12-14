@@ -16,6 +16,8 @@ use crate::{
 #[derive(Debug)]
 pub struct RecvStream {
     inner: endpoint::RecvStream,
+    // The first received_reset() can free the underlying stream state.
+    reset: Option<endpoint::VarInt>,
     // Raw QUIC carries stream codes as is; HTTP/3 maps them into its own code space.
     raw: bool,
 }
@@ -29,7 +31,11 @@ impl Drop for RecvStream {
 
 impl RecvStream {
     pub(crate) fn new(stream: endpoint::RecvStream, raw: bool) -> Self {
-        Self { inner: stream, raw }
+        Self {
+            inner: stream,
+            raw,
+            reset: None,
+        }
     }
 
     /// Decode the peer's reset code with the session's code space.
@@ -100,16 +106,18 @@ impl RecvStream {
     ///
     /// An undecodable code returns [`ResetError::InvalidCode`].
     pub async fn received_reset(&mut self) -> Result<Option<u32>, ResetError> {
-        match self.inner.received_reset().await {
-            Ok(None) => Ok(None),
-            Ok(Some(code)) => decode_stream_code(code, self.raw)
-                .map(Some)
-                .ok_or(ResetError::InvalidCode(code)),
-            Err(endpoint::ResetError::ConnectionLost(e)) => {
-                Err(crate::SessionError::from(e).into())
-            }
-            Err(endpoint::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
+        if self.reset.is_none() {
+            self.reset = match self.inner.received_reset().await {
+                Ok(code) => code,
+                Err(endpoint::ResetError::ConnectionLost(e)) => {
+                    return Err(crate::SessionError::from(e).into());
+                }
+                Err(endpoint::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
+            };
         }
+        self.reset
+            .map(|code| decode_stream_code(code, self.raw).ok_or(ResetError::InvalidCode(code)))
+            .transpose()
     }
 
     /// Returns the number of bytes read from this stream.

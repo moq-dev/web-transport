@@ -453,8 +453,8 @@ async fn invalid_stream_codes_fail_wait_closed() {
         stream.send.wait_closed().await,
         Err(WebTransportError::Protocol(_))
     ));
-    assert!(matches!(
-        stream.recv.wait_closed().await,
-        Err(WebTransportError::Protocol(_))
-    ));
+    let (first, second) = tokio::join!(stream.recv.wait_closed(), stream.recv.wait_closed());
+    for result in [first, second] {
+        assert!(matches!(result, Err(WebTransportError::Protocol(_))));
+    }
 }

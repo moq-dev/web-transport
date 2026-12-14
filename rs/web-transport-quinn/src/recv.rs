@@ -18,6 +18,8 @@ use crate::{
 #[derive(Debug)]
 pub struct RecvStream {
     inner: quinn::RecvStream,
+    // The first received_reset() can free the underlying stream state.
+    reset: Option<quinn::VarInt>,
     error: Arc<CloseReason>,
     // Raw QUIC carries stream codes as is; HTTP/3 maps them into its own code space.
     raw: bool,
@@ -35,6 +37,7 @@ impl RecvStream {
     pub(crate) fn new(stream: quinn::RecvStream, error: Arc<CloseReason>, raw: bool) -> Self {
         Self {
             inner: stream,
+            reset: None,
             error,
             raw,
         }
@@ -119,16 +122,18 @@ impl RecvStream {
     ///
     /// An undecodable code returns [`ResetError::InvalidCode`].
     pub async fn received_reset(&mut self) -> Result<Option<u32>, ResetError> {
-        match self.inner.received_reset().await {
-            Ok(None) => Ok(None),
-            Ok(Some(code)) => decode_stream_code(code, self.raw)
-                .map(Some)
-                .ok_or(ResetError::InvalidCode(code)),
-            Err(quinn::ResetError::ConnectionLost(conn_err)) => {
-                Err(self.error.map(conn_err).into())
-            }
-            Err(quinn::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
+        if self.reset.is_none() {
+            self.reset = match self.inner.received_reset().await {
+                Ok(code) => code,
+                Err(quinn::ResetError::ConnectionLost(conn_err)) => {
+                    return Err(self.error.map(conn_err).into())
+                }
+                Err(quinn::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
+            };
         }
+        self.reset
+            .map(|code| decode_stream_code(code, self.raw).ok_or(ResetError::InvalidCode(code)))
+            .transpose()
     }
 
     /// Return the underlying QUIC stream ID.

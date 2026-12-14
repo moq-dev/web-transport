@@ -788,7 +788,7 @@ impl Driver {
             let state = entry.get_mut();
             let mut state = state.lock();
 
-            let waker = state.flush(qconn)?;
+            let waiters = state.flush(qconn)?;
             if state.waiting_for_close() && qconn.stream_readable(stream_id.into()) {
                 self.unread_closing.insert(stream_id);
             } else {
@@ -801,7 +801,7 @@ impl Driver {
                 entry.remove();
             }
 
-            if let Some(waker) = waker {
+            for waker in waiters.into_iter().flatten() {
                 waker.wake();
             }
         } else {

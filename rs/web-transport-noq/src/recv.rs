@@ -16,6 +16,8 @@ use crate::{
 #[derive(Debug)]
 pub struct RecvStream {
     inner: noq::RecvStream,
+    // The first received_reset() can free the underlying stream state.
+    reset: Option<noq::VarInt>,
     error: Arc<OnceLock<SessionError>>,
     raw: bool,
 }
@@ -35,6 +37,7 @@ impl RecvStream {
     ) -> Self {
         Self {
             inner: stream,
+            reset: None,
             error,
             raw,
         }
@@ -114,19 +117,23 @@ impl RecvStream {
     ///
     /// An undecodable code returns [`ResetError::InvalidCode`].
     pub async fn received_reset(&mut self) -> Result<Option<u32>, ResetError> {
-        match self.inner.received_reset().await {
-            Ok(None) => Ok(None),
-            Ok(Some(code)) => decode_stream_code(code, self.raw)
-                .map(Some)
-                .ok_or(ResetError::InvalidCode(code)),
-            Err(noq::ResetError::ConnectionLost(conn_err)) => Err(self
-                .error
-                .get()
-                .cloned()
-                .unwrap_or_else(|| conn_err.into())
-                .into()),
-            Err(noq::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
+        if self.reset.is_none() {
+            self.reset = match self.inner.received_reset().await {
+                Ok(code) => code,
+                Err(noq::ResetError::ConnectionLost(conn_err)) => {
+                    return Err(self
+                        .error
+                        .get()
+                        .cloned()
+                        .unwrap_or_else(|| conn_err.into())
+                        .into())
+                }
+                Err(noq::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
+            };
         }
+        self.reset
+            .map(|code| decode_stream_code(code, self.raw).ok_or(ResetError::InvalidCode(code)))
+            .transpose()
     }
 
     /// Return the underlying QUIC stream ID.

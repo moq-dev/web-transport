@@ -166,7 +166,7 @@ async fn peer_stream_codes() -> Result<()> {
 
     let (mut server, addr) = start_server()?;
     let (client, (peer, _session)) = tokio::try_join!(connect_client(addr), async {
-        let request = server.accept().await.context("server accept")?;
+        let request = server.accept().await?.context("server accept")?;
         anyhow::Ok((request.conn().clone(), request.ok().await?))
     })?;
 

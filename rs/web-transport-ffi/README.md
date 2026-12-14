@@ -14,7 +14,9 @@ close both sockets, including pending connections. Call `close` before awaiting
 
 On a stream, `wait_closed` returns the peer's stop or reset code, including zero,
 or `None` for a clean finish. An invalid code raises `WebTransportError::Protocol`
-(`ProtocolError` in Python). A local reset or stop raises `StreamClosedLocally`.
+(`ProtocolError` in Python). Python's `ProtocolError` inherits from `SessionError`,
+but an invalid stream code leaves the session open. A local reset or stop raises
+`StreamClosedLocally`.
 
 ## Certificate verification
 
