@@ -31,6 +31,10 @@ Use the backend types through this crate's `web_transport::quinn` or
 `web_transport::wasm` re-export when your code needs these trait implementations.
 The wrapper types exported by this crate do not implement them.
 
+On native streams, `closed()` returns the peer's stop or reset as `Some(code)`.
+An invalid code returns `Error::Write` or `Error::Read`. See
+[stream closure](../web-transport-trait/README.md#stream-closure) for the backend semantics.
+
 ## Configured native clients
 
 On native targets, `Client::from(web_transport::quinn::Client)` wraps a configured

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::error::{map_session_error, map_write_error, WebTransportError};
+use crate::error::{map_write_error, WebTransportError};
 use crate::ffi::{spawn_abortable, RUNTIME};
 
 #[derive(uniffi::Object)]
@@ -125,8 +125,10 @@ impl SendStream {
     /// Returns the peer's STOP_SENDING error code, or `None` if the stream
     /// was finished cleanly.
     pub async fn wait_closed(&self) -> Result<Option<u32>, WebTransportError> {
-        self.cancellable(|guard| async move { guard.stopped().await.map_err(map_session_error) })
-            .await
+        self.cancellable(|guard| async move {
+            guard.stopped().await.map_err(|e| map_write_error(e.into()))
+        })
+        .await
     }
 
     /// Stream scheduling priority (higher = sent first).

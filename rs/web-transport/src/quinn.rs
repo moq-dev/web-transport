@@ -295,15 +295,13 @@ impl SendStream {
         Ok(())
     }
 
-    /// Block until the stream is closed by either side.
-    ///
-    // TODO this should be &self but requires modifying quinn.
+    /// Return the peer's stop code, `None` on completion, or an error for an invalid code.
     pub async fn closed(&mut self) -> Result<Option<u32>, Error> {
-        match self.inner.stopped().await {
-            Ok(None) => Ok(None),
-            Ok(Some(code)) => Ok(Some(code)),
-            Err(e) => Err(Error::Session(e)),
-        }
+        Ok(self
+            .inner
+            .stopped()
+            .await
+            .map_err(quinn::WriteError::from)?)
     }
 }
 
@@ -354,13 +352,14 @@ impl RecvStream {
         self.inner.stop(code).ok();
     }
 
-    /// Block until the stream has been closed and return the error code, if any.
+    /// Return the peer's reset code or an error for an invalid code.
+    /// A clean finish or local [`Self::stop`] can return `None`.
     pub async fn closed(&mut self) -> Result<Option<u32>, Error> {
-        match self.inner.received_reset().await {
-            Ok(None) => Ok(None),
-            Ok(Some(code)) => Ok(Some(code)),
-            Err(e) => Err(Error::Session(e)),
-        }
+        Ok(self
+            .inner
+            .received_reset()
+            .await
+            .map_err(quinn::ReadError::from)?)
     }
 }
 

@@ -170,7 +170,7 @@ const { smoothedRtt, packetsLost } = await session.getStats();
 
 ### Stream errors
 
-A peer's RESET_STREAM errors the reader, and its STOP_SENDING errors the writer, with a `WebTransportError` whose `source` is `"stream"` and whose `streamErrorCode` is the peer's code. A session failure errors its streams with `source: "session"`. Pass a `WebTransportError` to `abort()` or `cancel()` to send a code of your own:
+A peer's RESET_STREAM errors the reader, and its STOP_SENDING rejects `writer.closed` with a `WebTransportError`. Both errors have `source: "stream"` and the peer's `streamErrorCode`, or `null` for an invalid code. A session failure errors its streams with `source: "session"`. Pass a `WebTransportError` to `abort()` or `cancel()` to send a code of your own.
 
 ```ts
 import { WebTransportError } from "@moq/web-transport";

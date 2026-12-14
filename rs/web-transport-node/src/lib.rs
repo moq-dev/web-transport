@@ -851,7 +851,7 @@ impl NapiSendStream {
 type Stopped = std::pin::Pin<
     Box<
         dyn std::future::Future<
-                Output = std::result::Result<Option<u32>, web_transport_quinn::SessionError>,
+                Output = std::result::Result<Option<u32>, web_transport_quinn::StoppedError>,
             > + Send,
     >,
 >;
@@ -868,6 +868,8 @@ impl NapiSendClosed {
     /// Can only be called once.
     #[napi]
     pub async fn wait(&self) -> Result<Option<NapiStreamError>> {
+        use web_transport_quinn::StoppedError;
+
         // Own the shared state for the duration of the future (see module note).
         let stopped = self.stopped.clone();
         let stopped = stopped
@@ -881,7 +883,10 @@ impl NapiSendClosed {
                 Some(code),
                 format!("STOP_SENDING: {code}"),
             )),
-            Err(err) => Some(NapiStreamError::session(&err)),
+            Err(StoppedError::SessionError(err)) => Some(NapiStreamError::session(&err)),
+            Err(err @ StoppedError::InvalidCode(_)) => {
+                Some(NapiStreamError::stream(None, err.to_string()))
+            }
         })
     }
 }

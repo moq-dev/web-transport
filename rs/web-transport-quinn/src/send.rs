@@ -11,7 +11,7 @@ use bytes::Bytes;
 
 use crate::{
     error::{decode_stream_code, encode_stream_code},
-    ClosedStream, SessionError, WriteError,
+    ClosedStream, StoppedError, WriteError,
 };
 
 /// A stream that can be used to send bytes. See [`quinn::SendStream`].
@@ -72,24 +72,27 @@ impl SendStream {
         self.stream.reset(code).map_err(Into::into)
     }
 
-    /// Wait until the stream has been stopped and return the error code. See [`quinn::SendStream::stopped`].
+    /// Return the peer's stop code, or `None` when the stream finishes without a stop.
     ///
-    /// Unlike Quinn, this returns None if the code is not a valid WebTransport error code.
-    /// Also unlike Quinn, this returns a SessionError, not a StoppedError, because 0-RTT is not supported.
+    /// An undecodable code returns [`StoppedError::InvalidCode`].
     ///
     /// Like Quinn, the future does not borrow the stream, so it can be awaited while writing.
     pub fn stopped(
         &self,
-    ) -> impl Future<Output = Result<Option<u32>, SessionError>> + Send + Sync + 'static {
+    ) -> impl Future<Output = Result<Option<u32>, StoppedError>> + Send + Sync + 'static {
         let stopped = self.stream.stopped();
         let error = self.error.clone();
         let raw = self.raw;
 
         async move {
             match stopped.await {
-                Ok(Some(code)) => Ok(decode_stream_code(code, raw)),
+                Ok(Some(code)) => decode_stream_code(code, raw)
+                    .map(Some)
+                    .ok_or(StoppedError::InvalidCode(code)),
                 Ok(None) => Ok(None),
-                Err(quinn::StoppedError::ConnectionLost(conn_err)) => Err(error.map(conn_err)),
+                Err(quinn::StoppedError::ConnectionLost(conn_err)) => {
+                    Err(error.map(conn_err).into())
+                }
                 Err(quinn::StoppedError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
             }
         }
@@ -214,8 +217,6 @@ impl web_transport_trait::SendStream for SendStream {
     }
 
     async fn closed(&mut self) -> Result<(), Self::Error> {
-        // `stopped()` reads a stop code outside the WebTransport range as None, the same
-        // as a clean finish; `poll_closed` reports it as `InvalidStopped` instead.
         std::future::poll_fn(|cx| web_transport_trait::poll::SendStream::poll_closed(self, cx))
             .await
     }
@@ -256,21 +257,14 @@ impl web_transport_trait::poll::SendStream for SendStream {
         // `stopped()` registers with the connection's notifier on its first poll, so
         // the future has to be retained — rebuilding it every poll would drop that
         // registration and we would never be woken.
-        let stopped = self.stream.stopped();
-        let error = self.error.clone();
-        let raw = self.raw;
-
+        if let Some(result) = self.closed.poll_pending(cx) {
+            return result;
+        }
+        let stopped = self.stopped();
         self.closed.poll(cx, move || async move {
-            match stopped.await {
-                Ok(Some(code)) => match decode_stream_code(code, raw) {
-                    Some(code) => Err(WriteError::Stopped(code)),
-                    None => Err(WriteError::InvalidStopped(code)),
-                },
-                Ok(None) => Ok(()),
-                Err(quinn::StoppedError::ConnectionLost(conn_err)) => {
-                    Err(WriteError::SessionError(error.map(conn_err)))
-                }
-                Err(quinn::StoppedError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
+            match stopped.await? {
+                Some(code) => Err(WriteError::Stopped(code)),
+                None => Ok(()),
             }
         })
     }

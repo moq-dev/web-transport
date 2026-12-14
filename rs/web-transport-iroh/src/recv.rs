@@ -8,7 +8,7 @@ use bytes::Bytes;
 use iroh::endpoint;
 
 use crate::{
-    ClosedStream, ReadError, ReadExactError, ReadToEndError, SessionError,
+    ClosedStream, ReadError, ReadExactError, ReadToEndError, ResetError,
     error::{decode_stream_code, encode_stream_code},
 };
 
@@ -16,6 +16,8 @@ use crate::{
 #[derive(Debug)]
 pub struct RecvStream {
     inner: endpoint::RecvStream,
+    // The first received_reset() can free the underlying stream state.
+    reset: Option<endpoint::VarInt>,
     // Raw QUIC carries stream codes as is; HTTP/3 maps them into its own code space.
     raw: bool,
 }
@@ -29,7 +31,11 @@ impl Drop for RecvStream {
 
 impl RecvStream {
     pub(crate) fn new(stream: endpoint::RecvStream, raw: bool) -> Self {
-        Self { inner: stream, raw }
+        Self {
+            inner: stream,
+            raw,
+            reset: None,
+        }
     }
 
     /// Decode the peer's reset code with the session's code space.
@@ -96,16 +102,22 @@ impl RecvStream {
             })
     }
 
-    /// Block until the stream has been reset and return the error code. See [`iroh::endpoint::RecvStream::received_reset`].
+    /// Return the peer's reset code, or `None` after a clean finish or local [`Self::stop`].
     ///
-    /// Unlike Quinn, this returns a SessionError, not a ResetError, because 0-RTT is not supported.
-    pub async fn received_reset(&mut self) -> Result<Option<u32>, SessionError> {
-        match self.inner.received_reset().await {
-            Ok(None) => Ok(None),
-            Ok(Some(code)) => Ok(decode_stream_code(code, self.raw)),
-            Err(endpoint::ResetError::ConnectionLost(e)) => Err(e.into()),
-            Err(endpoint::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
+    /// An undecodable code returns [`ResetError::InvalidCode`].
+    pub async fn received_reset(&mut self) -> Result<Option<u32>, ResetError> {
+        if self.reset.is_none() {
+            self.reset = match self.inner.received_reset().await {
+                Ok(code) => code,
+                Err(endpoint::ResetError::ConnectionLost(e)) => {
+                    return Err(crate::SessionError::from(e).into());
+                }
+                Err(endpoint::ResetError::ZeroRttRejected) => unreachable!("0-RTT not supported"),
+            };
         }
+        self.reset
+            .map(|code| decode_stream_code(code, self.raw).ok_or(ResetError::InvalidCode(code)))
+            .transpose()
     }
 
     /// Returns the number of bytes read from this stream.
@@ -145,7 +157,9 @@ impl web_transport_trait::RecvStream for RecvStream {
     }
 
     async fn closed(&mut self) -> Result<(), Self::Error> {
-        self.received_reset().await?;
-        Ok(())
+        match self.received_reset().await? {
+            Some(code) => Err(ReadError::Reset(code)),
+            None => Ok(()),
+        }
     }
 }

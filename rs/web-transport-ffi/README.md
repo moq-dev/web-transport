@@ -12,6 +12,12 @@ Socket setup errors are returned by `connect`. `close` and final client drop
 close both sockets, including pending connections. Call `close` before awaiting
 `wait_closed` to prevent new connections while both sockets drain.
 
+On a stream, `wait_closed` returns the peer's stop or reset code, including zero,
+or `None` for a clean finish. An invalid code raises `WebTransportError::Protocol`
+(`ProtocolError` in Python). Python's `ProtocolError` inherits from `SessionError`,
+but an invalid stream code leaves the session open. A local reset or stop raises
+`StreamClosedLocally`.
+
 ## Certificate verification
 
 With neither `server_certificate_hashes` nor `no_cert_verification`, clients verify

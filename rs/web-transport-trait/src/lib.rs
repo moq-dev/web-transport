@@ -278,7 +278,7 @@ pub trait SendStream: MaybeSend {
     ///
     /// This includes:
     /// - We sent a RESET_STREAM via [SendStream::reset]
-    /// - We received a STOP_SENDING via [RecvStream::stop]
+    /// - We received a STOP_SENDING via [RecvStream::stop] (returns an error)
     /// - A FIN is acknowledged by the peer via [SendStream::finish]
     ///
     /// Some implementations do not support FIN acknowledgement, in which case this will block until the FIN is sent.
@@ -368,7 +368,7 @@ pub trait RecvStream: MaybeSend {
     /// Block until the stream has been closed by either side.
     ///
     /// This includes:
-    /// - We received a RESET_STREAM via [SendStream::reset]
+    /// - We received a RESET_STREAM via [SendStream::reset] (returns an error)
     /// - We sent a STOP_SENDING via [RecvStream::stop]
     /// - We received a FIN via [SendStream::finish] and read all data.
     fn closed(&mut self) -> impl Future<Output = Result<(), Self::Error>> + MaybeSend;

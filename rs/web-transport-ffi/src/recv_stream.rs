@@ -10,8 +10,7 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{
-    map_read_error, map_read_exact_error, map_read_to_end_error, map_session_error,
-    WebTransportError,
+    map_read_error, map_read_exact_error, map_read_to_end_error, WebTransportError,
 };
 use crate::ffi::{spawn_abortable, RUNTIME};
 
@@ -164,7 +163,10 @@ impl RecvStream {
     /// ended cleanly.
     pub async fn wait_closed(&self) -> Result<Option<u32>, WebTransportError> {
         self.cancellable(|mut guard| async move {
-            guard.received_reset().await.map_err(map_session_error)
+            guard
+                .received_reset()
+                .await
+                .map_err(|e| map_read_error(e.into()))
         })
         .await
     }
