@@ -24,6 +24,7 @@ pub enum SettingsError {
 }
 
 pub struct Settings {
+    pub(crate) peer: web_transport_proto::Settings,
     // Held only so the control streams stay open until dropped.
     _send: noq::SendStream,
     _recv: noq::RecvStream,
@@ -36,16 +37,25 @@ impl Settings {
         let send = Self::open(conn);
 
         // Run both tasks concurrently until one errors or they both complete.
-        let (send, recv) = try_join!(send, recv)?;
+        let (send, (recv, peer)) = try_join!(send, recv)?;
         Ok(Self {
+            peer,
             _send: send,
             _recv: recv,
         })
     }
 
-    async fn accept(conn: &noq::Connection) -> Result<noq::RecvStream, SettingsError> {
+    async fn accept(
+        conn: &noq::Connection,
+    ) -> Result<(noq::RecvStream, web_transport_proto::Settings), SettingsError> {
         let mut recv = conn.accept_uni().await?;
-        let settings = web_transport_proto::Settings::read(&mut recv).await?;
+        let settings = web_transport_proto::Settings::read(&mut recv)
+            .await
+            .inspect_err(|err| {
+                if matches!(err, web_transport_proto::SettingsError::InvalidWtEnabled(_)) {
+                    conn.close(0x109u32.into(), b"invalid SETTINGS_WT_ENABLED");
+                }
+            })?;
 
         tracing::debug!(?settings, "received SETTINGS frame");
 
@@ -53,7 +63,7 @@ impl Settings {
             return Err(SettingsError::WebTransportUnsupported);
         }
 
-        Ok(recv)
+        Ok((recv, settings))
     }
 
     async fn open(conn: &noq::Connection) -> Result<noq::SendStream, SettingsError> {

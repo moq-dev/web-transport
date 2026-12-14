@@ -32,7 +32,7 @@ The Rust workspace contains these crates under [`rs/`](rs/):
 
 - [web-transport](rs/web-transport) provides a platform-selected API backed by Quinn or the browser WebTransport API.
 - [web-transport-trait](rs/web-transport-trait) defines async and poll-based interfaces for sessions and streams on native and WASM targets.
-- [web-transport-proto](rs/web-transport-proto) implements the HTTP/3 setup for WebTransport and shared protocol primitives.
+- [web-transport-proto](rs/web-transport-proto) implements the [HTTP/3 handshake](rs/web-transport-proto/README.md#handshake-compatibility) for WebTransport and shared protocol primitives.
 - [web-transport-quinn](rs/web-transport-quinn) wraps Quinn with WebTransport session setup.
 - [web-transport-noq](rs/web-transport-noq) wraps Noq, a Quinn fork, with WebTransport session setup.
 - [web-transport-quiche](rs/web-transport-quiche) wraps Quiche through tokio-quiche with WebTransport session setup.
@@ -47,7 +47,6 @@ The Rust workspace contains these crates under [`rs/`](rs/):
 - [@moq/qmux](js/qmux) implements QMux over WebSockets.
 - [@moq/web-socket-stream](js/web-socket-stream) provides a WebSocketStream ponyfill and polyfill.
 - [@moq/web-transport](js/web-transport) provides a Node.js WebTransport client and server through the native Node bridge.
-- [web-demo](js/web-demo) is the browser demo.
 
 ## Language bindings
 

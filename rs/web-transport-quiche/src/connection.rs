@@ -246,7 +246,8 @@ impl Connection {
         let settings = h3::Settings::connect(&conn).await?;
 
         // Send the HTTP/3 CONNECT request.
-        let connect = h3::Connected::open(&conn, request).await?;
+        let connect =
+            h3::Connected::open(&conn, request.into().with_peer_settings(&settings.peer)).await?;
 
         // Return the resulting session with a reference to the control/connect streams.
         // If either stream is closed, then the session will be closed, so we need to keep them around.
@@ -1061,7 +1062,7 @@ mod tests {
                     anyhow::Ok(
                         server
                             .accept()
-                            .await
+                            .await?
                             .context("no incoming connection")?
                             .accept()
                             .await?,

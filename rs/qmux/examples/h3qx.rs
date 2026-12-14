@@ -72,7 +72,11 @@ async fn recv_settings(session: &Session) -> anyhow::Result<Settings> {
 
     // Read all data from the control stream.
     let data = uni.read_all().await?;
-    let settings = Settings::decode(&mut data.as_ref())?;
+    let settings = Settings::decode(&mut data.as_ref()).inspect_err(|err| {
+        if matches!(err, web_transport_proto::SettingsError::InvalidWtEnabled(_)) {
+            session.close(0x109, "invalid SETTINGS_WT_ENABLED");
+        }
+    })?;
 
     let wt = settings.supports_webtransport();
     println!("  received SETTINGS (supports_webtransport={wt})");
@@ -92,7 +96,9 @@ async fn run_client(session: Session) -> anyhow::Result<()> {
     let (mut send, mut recv) = session.open_bi().await?;
 
     let url: Url = "https://localhost/webtransport".parse()?;
-    let request = ConnectRequest::new(url).with_protocol(H3QX_ALPN);
+    let request = ConnectRequest::new(url)
+        .with_peer_settings(&settings)
+        .with_protocol(H3QX_ALPN);
 
     let mut buf = BytesMut::new();
     request.encode(&mut buf)?;

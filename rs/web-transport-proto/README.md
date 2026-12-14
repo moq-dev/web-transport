@@ -6,6 +6,23 @@ The gritty WebTransport protocol implementation.
 Not meant to be used directly, but as a dependency for the [Quinn](../web-transport-quinn), [Noq](../web-transport-noq), [Quiche](../web-transport-quiche), and [Iroh](../web-transport-iroh) backends.
 [QMux](../qmux) also uses its shared framing primitives, including QUIC variable-length integers.
 
+## Handshake compatibility
+
+Rust backends advertise draft 15/16 `SETTINGS_WT_ENABLED` alongside legacy
+settings, including draft 14's one-session limit for Safari. Servers accept
+both `webtransport` and `webtransport-h3`. Clients use `webtransport-h3` only
+when the server sends `SETTINGS_WT_ENABLED = 1`. A value above one closes the
+connection with `H3_SETTINGS_ERROR`. When using the codec directly, call
+`ConnectRequest::with_peer_settings` before `encode` or `write` to select the
+token. New requests default to `webtransport`.
+
+This covers HTTP/3 negotiation for a single session. Rust clients can connect
+to webtransport-go v0.12 servers. Rust endpoints omit WebTransport flow-control
+settings and the QUIC `reset_stream_at` transport parameter, so peers requiring
+that parameter (including webtransport-go clients) cannot connect.
+
+## Frame limits
+
 CONNECT requests and responses accept a HEADERS payload and decoded field section
 of at most 16 KiB. Decoded size counts every field line as its name and value
 lengths plus 32 bytes, including repeated names. Literal and Huffman expansion
@@ -60,8 +77,9 @@ generic `wt-available-protocols` entry for the same reason. Pseudo-headers canno
 be inserted into `HeaderMap`. Encoding validates the entire response before
 writing bytes, including the existing 16 KiB encoded and decoded size bounds.
 QPACK encoding supports visible ASCII header values, with internal tabs allowed;
-unsupported bytes and leading/trailing whitespace return
-`ConnectError::InvalidHttpHeaderValue`.
+non-ASCII UTF-8 values such as `Montréal` (whichever `http` 1.x release resolves) and,
+for responses, leading/trailing whitespace return `ConnectError::InvalidHttpHeaderValue`
+when encoding or decoding; bytes that are not UTF-8 fail earlier with a QPACK error.
 
 `decode` and `read` return well-formed responses of any status. Native consumers
 establish sessions only for 200 and retain the complete response in a structured

@@ -29,8 +29,9 @@ pub(super) struct RecvState {
     // The amount of data that should be queued.
     max: usize,
 
-    // The driver wakes up the application when data is available.
+    // A close poll can overlap a pending read.
     blocked: Option<Waker>,
+    closing: Option<Waker>,
 
     // Set when STREAM_FIN
     fin: bool,
@@ -58,6 +59,7 @@ impl RecvState {
             queued: Default::default(),
             max: 0,
             blocked: None,
+            closing: None,
             fin: false,
             reset: None,
             stop: None,
@@ -98,8 +100,6 @@ impl RecvState {
         }
 
         self.max = max;
-        // A stream has a single reader, so one slot is enough here — unlike the
-        // connection-wide lists, which every stream and accepter parks on.
         self.blocked = Some(waiter.waker().clone());
 
         Poll::Pending
@@ -113,15 +113,19 @@ impl RecvState {
         } else if let Some(stop) = self.stop {
             Poll::Ready(Err(StreamError::Stop(stop)))
         } else {
-            self.blocked = Some(waiter.waker().clone());
+            self.closing = Some(waiter.waker().clone());
             Poll::Pending
         }
     }
 
+    fn take_waiters(&mut self) -> [Option<Waker>; 2] {
+        [self.blocked.take(), self.closing.take()]
+    }
+
     #[must_use = "wake the driver"]
-    pub fn flush(&mut self, qconn: &mut QuicheConnection) -> quiche::Result<Option<Waker>> {
+    pub fn flush(&mut self, qconn: &mut QuicheConnection) -> quiche::Result<[Option<Waker>; 2]> {
         if self.reset.is_some() {
-            return Ok(self.blocked.take());
+            return Ok(self.take_waiters());
         }
 
         if let Some(code) = self.stop {
@@ -134,46 +138,37 @@ impl RecvState {
                 Err(e) => return Err(e),
             }
             self.closed = true;
-            return Ok(self.blocked.take());
+            return Ok(self.take_waiters());
         }
 
         let mut changed = false;
 
-        while self.max > 0 {
+        // Even without a read request, a zero-length receive distinguishes
+        // RESET_STREAM from an empty FIN without consuming application data.
+        while self.max > 0
+            || (self.waiting_for_close()
+                && qconn.stream_finished(self.id.into())
+                && qconn.stream_readable(self.id.into()))
+        {
             if self.buf.capacity() == 0 {
                 // TODO get the readable size in Quiche so we can use that instead of guessing.
                 self.buf_capacity = (self.buf_capacity * 2).min(32 * 1024);
                 self.buf.reserve(self.buf_capacity);
             }
 
-            // We don't actually use the buffer.len() because we immediately call split_to after reading.
-            assert!(
-                self.buf.is_empty(),
-                "buffer should always be empty (but have capacity)"
-            );
-
-            // Do some unsafe to avoid zeroing the buffer.
-            let buf: &mut [u8] = unsafe {
-                std::mem::transmute::<&mut [std::mem::MaybeUninit<u8>], &mut [u8]>(
-                    self.buf.spare_capacity_mut(),
-                )
-            };
-            let n = buf.len().min(self.max);
-
-            match qconn.stream_recv(self.id.into(), &mut buf[..n]) {
+            let n = self.buf.capacity().min(self.max);
+            match qconn.stream_recv_buf(self.id.into(), (&mut self.buf).limit(n)) {
                 Ok((n, done)) => {
-                    // Advance the buffer by the number of bytes read.
-                    unsafe { self.buf.set_len(self.buf.len() + n) };
-
                     tracing::trace!(
                         stream_id = ?self.id,
                         size = n,
                         "received STREAM",
                     );
 
-                    // Then split the buffer and push the front to the queue.
-                    self.queued.push_back(self.buf.split_to(n).freeze());
-                    self.max -= n;
+                    if n > 0 {
+                        self.queued.push_back(self.buf.split_to(n).freeze());
+                        self.max -= n;
+                    }
 
                     changed = true;
 
@@ -182,7 +177,7 @@ impl RecvState {
 
                         self.fin = true;
                         self.closed = true;
-                        return Ok(self.blocked.take());
+                        return Ok(self.take_waiters());
                     }
                 }
                 Err(quiche::Error::Done) => {
@@ -191,7 +186,7 @@ impl RecvState {
 
                         self.fin = true;
                         self.closed = true;
-                        return Ok(self.blocked.take());
+                        return Ok(self.take_waiters());
                     }
                     break;
                 }
@@ -200,18 +195,22 @@ impl RecvState {
 
                     self.reset = Some(code);
                     self.closed = true;
-                    return Ok(self.blocked.take());
+                    return Ok(self.take_waiters());
                 }
                 Err(e) => return Err(e),
             }
         }
 
         if changed {
-            Ok(self.blocked.take())
+            Ok([self.blocked.take(), None])
         } else {
             // Don't wake up the application if nothing was received.
-            Ok(None)
+            Ok([None, None])
         }
+    }
+
+    pub fn waiting_for_close(&self) -> bool {
+        self.closing.is_some()
     }
 
     pub fn is_closed(&self) -> bool {
@@ -285,19 +284,31 @@ impl RecvStream {
         waiter: &Waiter,
         max: usize,
     ) -> Poll<Result<Option<Bytes>, StreamError>> {
-        if let Poll::Ready(res) = self.state.lock().poll_read_chunk(waiter, max) {
+        let mut state = self.state.lock();
+        if let Poll::Ready(res) = state.poll_read_chunk(waiter, max) {
+            // FIN becomes observable to a close waiter when the last chunk drains.
+            if state.fin && state.queued.is_empty() {
+                let closing = state.closing.take();
+                drop(state);
+                if let Some(waker) = closing {
+                    waker.wake();
+                }
+            }
             return Poll::Ready(res);
         }
+        drop(state);
 
-        let mut driver = self.driver.lock();
+        self.request_recv(waiter)
+    }
 
-        // Check if the connection is closed.
-        if let Poll::Ready(res) = driver.error(waiter) {
-            return Poll::Ready(Err(res.into()));
-        }
-
-        // If we're blocked, tell the driver we want more data.
-        let waker = driver.recv(self.id);
+    fn request_recv<T>(&self, waiter: &Waiter) -> Poll<Result<T, StreamError>> {
+        let waker = {
+            let mut driver = self.driver.lock();
+            if let Poll::Ready(res) = driver.error(waiter) {
+                return Poll::Ready(Err(res.into()));
+            }
+            driver.recv(self.id)
+        };
         if let Some(waker) = waker {
             waker.wake();
         }
@@ -360,11 +371,8 @@ impl RecvStream {
             return Poll::Ready(res);
         }
 
-        if let Poll::Ready(res) = self.driver.lock().error(waiter) {
-            return Poll::Ready(Err(res.into()));
-        }
-
-        Poll::Pending
+        // A reset may already have arrived before this waiter registered.
+        self.request_recv(waiter)
     }
 
     /// Wait until the stream is closed by either side.

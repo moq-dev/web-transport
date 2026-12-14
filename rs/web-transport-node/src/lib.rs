@@ -5,6 +5,7 @@ use napi_derive::napi;
 
 use rustls_pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use tokio::sync::{watch, Mutex};
+use web_transport_quinn::quinn;
 
 // Teardown safety: every `#[napi] async fn` below runs on napi-rs's global tokio
 // runtime. On `process.exit()` napi tears that runtime down with
@@ -607,6 +608,37 @@ pub struct NapiCloseInfo {
     pub reason: String,
 }
 
+/// QUIC connection statistics, holding the members of W3C `WebTransportConnectionStats` this backend
+/// measures with the spec's meaning.
+#[napi(object)]
+pub struct NapiStats {
+    /// QUIC packets sent, including retransmissions.
+    pub packets_sent: f64,
+    /// QUIC packets declared lost, including lost path MTU probes.
+    pub packets_lost: f64,
+    /// Smoothed round-trip time in milliseconds.
+    pub smoothed_rtt: f64,
+    /// Minimum observed round-trip time in milliseconds.
+    pub min_rtt: f64,
+    /// Estimated send rate in bits per second, omitted before the congestion controller has one.
+    pub estimated_send_rate: Option<f64>,
+}
+
+impl NapiStats {
+    // quinn counts received UDP datagrams, which can each coalesce several QUIC packets, and its
+    // byte totals include framing and retransmissions, so packetsReceived and bytes are left out.
+    fn new(stats: &quinn::ConnectionStats, estimated_send_rate: Option<u64>) -> Self {
+        let path = &stats.path;
+        Self {
+            packets_sent: path.sent_packets as f64,
+            packets_lost: path.lost_packets.saturating_add(path.lost_plpmtud_probes) as f64,
+            smoothed_rtt: path.rtt.as_secs_f64() * 1000.0,
+            min_rtt: path.min_rtt.as_secs_f64() * 1000.0,
+            estimated_send_rate: estimated_send_rate.map(|rate| rate as f64),
+        }
+    }
+}
+
 /// A bidirectional stream pair.
 #[napi]
 pub struct NapiBiStream {
@@ -705,6 +737,16 @@ impl NapiSession {
     #[napi]
     pub fn max_datagram_size(&self) -> u32 {
         within_runtime_if_available(|| self.inner.max_datagram_size() as u32)
+    }
+
+    /// The connection's statistics, which stay readable after it closes.
+    #[napi]
+    pub fn stats(&self) -> NapiStats {
+        use web_transport_quinn::generic::Stats;
+
+        // The inherent Session::stats shadows quinn's, whose fields it keeps private.
+        let conn: &quinn::Connection = &self.inner;
+        NapiStats::new(&conn.stats(), self.inner.stats().estimated_send_rate())
     }
 
     /// Close the session with a code and reason.
@@ -809,7 +851,7 @@ impl NapiSendStream {
 type Stopped = std::pin::Pin<
     Box<
         dyn std::future::Future<
-                Output = std::result::Result<Option<u32>, web_transport_quinn::SessionError>,
+                Output = std::result::Result<Option<u32>, web_transport_quinn::StoppedError>,
             > + Send,
     >,
 >;
@@ -826,6 +868,8 @@ impl NapiSendClosed {
     /// Can only be called once.
     #[napi]
     pub async fn wait(&self) -> Result<Option<NapiStreamError>> {
+        use web_transport_quinn::StoppedError;
+
         // Own the shared state for the duration of the future (see module note).
         let stopped = self.stopped.clone();
         let stopped = stopped
@@ -839,7 +883,10 @@ impl NapiSendClosed {
                 Some(code),
                 format!("STOP_SENDING: {code}"),
             )),
-            Err(err) => Some(NapiStreamError::session(&err)),
+            Err(StoppedError::SessionError(err)) => Some(NapiStreamError::session(&err)),
+            Err(err @ StoppedError::InvalidCode(_)) => {
+                Some(NapiStreamError::stream(None, err.to_string()))
+            }
         })
     }
 }

@@ -261,7 +261,7 @@ impl Session {
         let settings = Settings::connect(&conn).await?;
 
         // Send the HTTP/3 CONNECT request.
-        let connect = Connected::open(&conn, request).await?;
+        let connect = Connected::open(&conn, request.with_peer_settings(&settings.peer)).await?;
 
         // Return the resulting session with a reference to the control/connect streams.
         // If either stream is closed, then the session will be closed, so we need to keep them around.
@@ -1367,6 +1367,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn peer_stream_codes() {
+        let (session, peer, _connect, _settings, _endpoints) = http3_pair().await;
+        stream_codes::check(&session, &peer).await;
+        let (client, peer, _endpoints) = pair().await;
+        stream_codes::check_raw(&Session::raw(client), &peer).await;
+    }
+
+    #[tokio::test]
     async fn receive_drop_uses_the_session_code_space() {
         for raw in [false, true] {
             let (client, peer, _endpoints) = pair().await;
@@ -1972,7 +1980,7 @@ mod tests {
         drop(session);
         let error = send.stopped().await.unwrap_err();
         assert!(matches!(error,
-            SessionError::ConnectionError(noq::ConnectionError::ApplicationClosed(close))
+            crate::StoppedError::SessionError(SessionError::ConnectionError(noq::ConnectionError::ApplicationClosed(close)))
             if close.error_code == 42u32.into() && close.reason == b"remote reason"[..]));
     }
 
@@ -2055,3 +2063,7 @@ mod tests {
         assert_eq!(Session::raw(server).max_datagram_size(), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/stream_codes.rs"]
+mod stream_codes;

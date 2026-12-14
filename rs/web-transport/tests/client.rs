@@ -196,3 +196,48 @@ async fn converted_default_client_binds_per_family_endpoint() -> Result<()> {
     })
     .await?
 }
+
+#[path = "../../tests/stream_code_cases.rs"]
+mod stream_code_cases;
+
+#[tokio::test]
+async fn peer_stream_codes() -> Result<()> {
+    use web_transport::Error;
+
+    let mut endpoints = Endpoints::new()?;
+    let client = endpoints.client();
+    let url = format!("https://{}/", endpoints.server.local_addr()?).parse()?;
+    let accept = async {
+        anyhow::Ok(
+            endpoints
+                .server
+                .accept()
+                .await
+                .context("no request")?
+                .ok()
+                .await?,
+        )
+    };
+    let (session, peer) = tokio::join!(client.connect(url), accept);
+    let (session, peer) = (session?, peer?);
+    for &(wire, expected) in stream_code_cases::HTTP3 {
+        let code = wire.try_into()?;
+        let (mut send, mut recv) = session.open_bi().await?;
+        let (mut tx, mut rx) = quinn::Connection::accept_bi(&peer).await?;
+        rx.stop(code)?;
+        tx.reset(code)?;
+        if let Some(app) = expected {
+            assert_eq!(send.closed().await?, Some(app));
+            assert_eq!(recv.closed().await?, Some(app));
+        } else {
+            assert!(
+                matches!(send.closed().await, Err(Error::Write(native::WriteError::InvalidStopped(c))) if c == code)
+            );
+            assert!(
+                matches!(recv.closed().await, Err(Error::Read(native::ReadError::InvalidReset(c))) if c == code)
+            );
+        }
+    }
+    endpoints.close().await;
+    Ok(())
+}

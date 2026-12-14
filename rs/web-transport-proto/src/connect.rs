@@ -46,7 +46,7 @@ pub enum ConnectError {
     #[error("expected authority header")]
     WrongAuthority,
 
-    #[error("expected webtransport, got: {0:?}")]
+    #[error("expected webtransport or webtransport-h3, got: {0:?}")]
     WrongProtocol(Option<String>),
 
     #[error("expected path header")]
@@ -124,16 +124,31 @@ pub struct ConnectRequest {
     ///
     /// Set `protocols` instead of inserting the reserved `wt-available-protocols`
     /// field; encoding a generic entry for that name returns [`ConnectError::ReservedHeader`].
+    /// Non-ASCII values, including valid UTF-8, are rejected with
+    /// [`ConnectError::InvalidHttpHeaderValue`] when decoding and encoding.
     pub headers: http::HeaderMap,
+
+    protocol: &'static str,
 }
 
 impl ConnectRequest {
     pub fn new(url: impl Into<Url>) -> Self {
         Self {
+            protocol: "webtransport",
             url: url.into(),
             protocols: Vec::new(),
             headers: http::HeaderMap::new(),
         }
+    }
+
+    /// Select the extended CONNECT token from the server's HTTP/3 SETTINGS.
+    pub fn with_peer_settings(mut self, settings: &crate::Settings) -> Self {
+        self.protocol = if settings.wt_enabled() {
+            "webtransport-h3"
+        } else {
+            "webtransport"
+        };
+        self
     }
 
     pub fn with_protocol(mut self, protocol: impl Into<String>) -> Self {
@@ -206,10 +221,11 @@ impl ConnectRequest {
             o => return Err(ConnectError::WrongMethod(o)),
         };
 
-        let protocol = headers.get(":protocol");
-        if protocol != Some("webtransport") {
-            return Err(ConnectError::WrongProtocol(protocol.map(|s| s.to_string())));
-        }
+        let protocol = match headers.get(":protocol") {
+            Some("webtransport") => "webtransport",
+            Some("webtransport-h3") => "webtransport-h3",
+            other => return Err(ConnectError::WrongProtocol(other.map(str::to_owned))),
+        };
 
         // Structured lists combine all field lines before parsing (RFC 8941 §4.2).
         let protocols = headers
@@ -236,6 +252,11 @@ impl ConnectRequest {
             }
             let header_name = http::HeaderName::from_bytes(item_header_name.as_bytes())
                 .map_err(|_| ConnectError::InvalidHttpHeaderName)?;
+            // `http` 1.5 accepted non-ASCII here and 1.6 rejects it; reject explicitly so the
+            // result never depends on which release resolves.
+            if !item_header_value.is_ascii() {
+                return Err(ConnectError::InvalidHttpHeaderValue);
+            }
             let header_value = http::HeaderValue::from_str(item_header_value)
                 .map_err(|_| ConnectError::InvalidHttpHeaderValue)?;
             raw_headers.append(header_name, header_value);
@@ -244,6 +265,7 @@ impl ConnectRequest {
         Ok(Self {
             url,
             protocols,
+            protocol,
             headers: raw_headers,
         })
     }
@@ -279,7 +301,7 @@ impl ConnectRequest {
             None => self.url.path().to_string(),
         };
         headers.append(":path", &path_and_query);
-        headers.append(":protocol", "webtransport");
+        headers.append(":protocol", self.protocol);
 
         if !self.protocols.is_empty() {
             let encoded = protocol_negotiation::encode_list(&self.protocols)?;
@@ -296,11 +318,7 @@ impl ConnectRequest {
 
 impl From<Url> for ConnectRequest {
     fn from(url: Url) -> Self {
-        Self {
-            url,
-            protocols: Vec::new(),
-            headers: http::HeaderMap::new(),
-        }
+        Self::new(url)
     }
 }
 
@@ -384,8 +402,9 @@ pub struct ConnectResponse {
     ///
     /// `wt-protocol` and `sec-webtransport-http3-draft` are managed by the encoder
     /// and must not be inserted here; pseudo-headers cannot be represented by a
-    /// [`http::HeaderName`]. Values unsupported by the QPACK encoder return
-    /// [`ConnectError::InvalidHttpHeaderValue`].
+    /// [`http::HeaderName`]. Non-ASCII values, including valid UTF-8, and leading or
+    /// trailing whitespace are rejected with [`ConnectError::InvalidHttpHeaderValue`] when
+    /// decoding and encoding.
     pub headers: http::HeaderMap,
 }
 
@@ -872,6 +891,51 @@ mod tests {
                 assert!(!request.headers.contains_key("wt-available-protocols"));
             }
         }
+    }
+
+    fn request_section_with_header(value: &[u8]) -> Vec<u8> {
+        let mut section = vec![0, 0];
+        append_literal(&mut section, b":scheme", b"https");
+        append_literal(&mut section, b":authority", b"localhost");
+        append_literal(&mut section, b":path", b"/");
+        append_literal(&mut section, b":method", b"CONNECT");
+        append_literal(&mut section, b":protocol", b"webtransport");
+        append_literal(&mut section, b"x-city", value);
+        reframe(&section)
+    }
+
+    #[test]
+    fn request_rejects_non_ascii_header_values() {
+        let wire = request_section_with_header("Montréal".as_bytes());
+        assert!(matches!(
+            ConnectRequest::decode(&mut wire.as_slice()),
+            Err(ConnectError::InvalidHttpHeaderValue)
+        ));
+
+        // Control: the same section decodes with an ASCII value.
+        let wire = request_section_with_header(b"Montreal");
+        let request = ConnectRequest::decode(&mut wire.as_slice()).unwrap();
+        assert_eq!(request.headers["x-city"], "Montreal");
+    }
+
+    #[test]
+    fn response_rejects_non_ascii_header_values() {
+        let mut section = vec![0, 0];
+        append_literal(&mut section, b":status", b"200");
+        append_literal(&mut section, b"x-city", "Montréal".as_bytes());
+        assert!(matches!(
+            ConnectResponse::decode(&mut reframe(&section).as_slice()),
+            Err(ConnectError::InvalidHttpHeaderValue)
+        ));
+
+        let response = ConnectResponse::default().with_header(
+            http::HeaderName::from_static("x-city"),
+            http::HeaderValue::from_bytes("Montréal".as_bytes()).unwrap(),
+        );
+        assert!(matches!(
+            response.encode(&mut Vec::new()),
+            Err(ConnectError::InvalidHttpHeaderValue)
+        ));
     }
 
     #[test]

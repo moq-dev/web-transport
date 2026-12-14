@@ -27,16 +27,16 @@ pub enum StreamError {
     #[error("session error: {0}")]
     Session(#[from] SessionError),
 
-    #[error("reset stream: {0})")]
+    #[error("reset stream: {0}")]
     Reset(u32),
 
-    #[error("stop stream: {0})")]
+    #[error("stop stream: {0}")]
     Stop(u32),
 
     #[error("invalid reset code: {0}")]
     InvalidReset(u64),
 
-    #[error("invalid reset code: {0}")]
+    #[error("invalid stop code: {0}")]
     InvalidStop(u64),
 
     #[error("stream closed")]

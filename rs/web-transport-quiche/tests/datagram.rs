@@ -67,7 +67,7 @@ async fn datagram_round_trip() -> Result<()> {
     let server_task = tokio::spawn(async move {
         let request = server
             .accept()
-            .await
+            .await?
             .context("server closed before accepting")?;
         let session = request.ok().await.context("server accept session")?;
 
@@ -165,7 +165,7 @@ async fn datagram_send_drops_when_channel_full() -> Result<()> {
     // channel on the server side will fill up; combined with an idle reader,
     // the client's outbound queue will also see backpressure quickly.
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.context("server accept")?;
+        let request = server.accept().await?.context("server accept")?;
         let session = request.ok().await.context("server session")?;
         // Hold the session open without consuming datagrams.
         let _ = session.closed().await;

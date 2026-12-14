@@ -284,7 +284,7 @@ impl Session {
         let settings = Settings::connect(&conn).await?;
 
         // Send the HTTP/3 CONNECT request.
-        let connect = Connected::open(&conn, request).await?;
+        let connect = Connected::open(&conn, request.with_peer_settings(&settings.peer)).await?;
 
         // Return the resulting session with a reference to the control/connect streams.
         // If either stream is closed, then the session will be closed, so we need to keep them around.
@@ -1977,6 +1977,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn peer_stream_codes() {
+        use web_transport_trait::poll::{RecvStream as _, SendStream as _};
+
+        let (session, _connect, peer, _endpoints) = http3_pair().await;
+        stream_codes::check(&session, &peer).await;
+        for &(wire, expected) in stream_codes::stream_code_cases::HTTP3 {
+            let code = wire.try_into().unwrap();
+            let (mut send, mut recv) = session.open_bi().await.unwrap();
+            let (mut tx, mut rx) = peer.accept_bi().await.unwrap();
+            rx.stop(code).unwrap();
+            tx.reset(code).unwrap();
+            let stop = poll_fn(|cx| send.poll_closed(cx)).await.unwrap_err();
+            let reset = poll_fn(|cx| recv.poll_closed(cx)).await.unwrap_err();
+            if let Some(app) = expected {
+                assert!(matches!(stop, crate::WriteError::Stopped(c) if c == app));
+                assert!(matches!(reset, crate::ReadError::Reset(c) if c == app));
+            } else {
+                assert!(matches!(stop, crate::WriteError::InvalidStopped(c) if c == code));
+                assert!(matches!(reset, crate::ReadError::InvalidReset(c) if c == code));
+            }
+        }
+        let (client, peer, _endpoints) = pair().await;
+        stream_codes::check_raw(&Session::raw(client), &peer).await;
+    }
+
+    #[tokio::test]
     async fn receive_drop_uses_the_session_code_space() {
         for raw in [false, true] {
             let (client, peer, _endpoints) = pair().await;
@@ -2210,3 +2236,7 @@ mod tests {
         assert::<crate::Request>();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/stream_codes.rs"]
+mod stream_codes;
