@@ -24,8 +24,8 @@ use web_transport_quinn::quinn;
 // crash.
 
 /// Convert an error into a JavaScript error carrying its message.
-fn reason(err: impl std::fmt::Display) -> Error {
-    Error::from_reason(err.to_string())
+fn reason(err: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::from_reason(format!("{:#}", anyhow::Error::new(err)))
 }
 
 fn session_error_to_close_info(
@@ -50,8 +50,8 @@ fn session_error_to_close_info(
         }
         web_transport_quinn::SessionError::ConnectionError(
             web_transport_quinn::quinn::ConnectionError::LocallyClosed,
-        ) => local.ok_or_else(|| reason(err)),
-        other => Err(reason(other)),
+        ) => local.ok_or_else(|| reason(err.clone())),
+        other => Err(reason(other.clone())),
     }
 }
 
@@ -83,11 +83,11 @@ impl NapiStreamError {
         }
     }
 
-    fn session(err: &web_transport_quinn::SessionError) -> Self {
+    fn session(err: web_transport_quinn::SessionError) -> Self {
         Self {
             source: NapiErrorSource::Session,
             stream_error_code: None,
-            message: err.to_string(),
+            message: format!("{:#}", anyhow::Error::new(err)),
         }
     }
 }
@@ -810,7 +810,7 @@ impl NapiSendStream {
             Err(err @ WriteError::InvalidStopped(_)) => {
                 NapiStreamError::stream(None, err.to_string())
             }
-            Err(WriteError::SessionError(err)) => NapiStreamError::session(&err),
+            Err(WriteError::SessionError(err)) => NapiStreamError::session(err),
             Err(err @ WriteError::ClosedStream) => return Err(Error::from_reason(err.to_string())),
         };
         Ok(Some(err))
@@ -883,7 +883,7 @@ impl NapiSendClosed {
                 Some(code),
                 format!("STOP_SENDING: {code}"),
             )),
-            Err(StoppedError::SessionError(err)) => Some(NapiStreamError::session(&err)),
+            Err(StoppedError::SessionError(err)) => Some(NapiStreamError::session(err)),
             Err(err @ StoppedError::InvalidCode(_)) => {
                 Some(NapiStreamError::stream(None, err.to_string()))
             }
@@ -906,43 +906,6 @@ impl NapiRecvStream {
             inner: Arc::new(Mutex::new(recv)),
             stopped,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use web_transport_quinn::{quinn::ConnectionError, SessionError, WebTransportError};
-
-    #[test]
-    fn backend_close_wins_over_a_racing_local_request() {
-        let local = || {
-            Some(NapiCloseInfo {
-                close_code: 42,
-                reason: "local".into(),
-            })
-        };
-        let peer = SessionError::WebTransportError(WebTransportError::Closed(7, "peer".into()));
-        let info = session_error_to_close_info(&peer, local()).unwrap();
-        assert_eq!((info.close_code, info.reason.as_str()), (7, "peer"));
-        assert!(session_error_to_close_info(
-            &SessionError::ConnectionError(ConnectionError::TimedOut),
-            local()
-        )
-        .is_err());
-        let info = session_error_to_close_info(
-            &SessionError::ConnectionError(ConnectionError::LocallyClosed),
-            local(),
-        )
-        .unwrap();
-        assert_eq!((info.close_code, info.reason.as_str()), (42, "local"));
-        // A backend/endpoint teardown without Session.close() is a session failure,
-        // rather than an application close whose details we can report.
-        assert!(session_error_to_close_info(
-            &SessionError::ConnectionError(ConnectionError::LocallyClosed),
-            None
-        )
-        .is_err());
     }
 }
 
@@ -974,7 +937,7 @@ impl NapiRecvStream {
                 NapiStreamError::stream(Some(code), err.to_string())
             }
             Err(err @ ReadError::InvalidReset(_)) => NapiStreamError::stream(None, err.to_string()),
-            Err(ReadError::SessionError(err)) => NapiStreamError::session(&err),
+            Err(ReadError::SessionError(err)) => NapiStreamError::session(err),
             Err(err @ (ReadError::ClosedStream | ReadError::IllegalOrderedRead)) => {
                 return Err(Error::from_reason(err.to_string()))
             }
@@ -993,3 +956,6 @@ impl NapiRecvStream {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod test;

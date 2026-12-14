@@ -97,7 +97,7 @@ async fn qmux02_ping_keeps_idle_session_alive() {
 
     let (a, b) = tokio::io::duplex(64 * 1024);
     let mut config = Config::new(Version::QMux02);
-    config.max_idle_timeout = 150; // virtual under paused time; ping cadence is a third of it
+    config.max_idle_timeout = 150; // virtual under paused time
 
     let ta = Stream::new(a, config.version, config.max_record_size).unwrap();
     let tb = Stream::new(b, config.version, config.max_record_size).unwrap();

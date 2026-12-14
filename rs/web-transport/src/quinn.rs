@@ -369,20 +369,20 @@ impl RecvStream {
 /// TODO This interface is currently not generic.
 #[derive(Debug, thiserror::Error, Clone)]
 pub enum Error {
-    #[error("session error: {0}")]
+    #[error("session error")]
     Session(#[from] quinn::SessionError),
 
-    #[error("server error: {0}")]
+    #[error("server error")]
     Server(#[from] quinn::ServerError),
 
-    #[error("client error: {0}")]
+    #[error("client error")]
     Client(#[from] quinn::ClientError),
 
-    #[error("write error: {0}")]
-    Write(quinn::WriteError),
+    #[error("write error")]
+    Write(#[source] quinn::WriteError),
 
-    #[error("read error: {0}")]
-    Read(quinn::ReadError),
+    #[error("read error")]
+    Read(#[source] quinn::ReadError),
 }
 
 impl From<quinn::WriteError> for Error {

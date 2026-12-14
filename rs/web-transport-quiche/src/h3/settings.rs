@@ -10,7 +10,7 @@ pub enum SettingsError {
     #[error("quic stream was closed early")]
     UnexpectedEnd,
 
-    #[error("protocol error: {0}")]
+    #[error("protocol error")]
     Proto(#[from] web_transport_proto::SettingsError),
 
     #[error("WebTransport is not supported")]
@@ -19,7 +19,7 @@ pub enum SettingsError {
     #[error("connection error")]
     Connection(#[from] ez::ConnectionError),
 
-    #[error("stream error: {0}")]
+    #[error("stream error")]
     Stream(#[from] ez::StreamError),
 }
 

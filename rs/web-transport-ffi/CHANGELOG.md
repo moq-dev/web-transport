@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Error messages include the full Rust source chain so nested causes remain visible.
+
 ## [0.3.0](https://github.com/moq-dev/web-transport/compare/web-transport-ffi-v0.2.2...web-transport-ffi-v0.3.0) - 2026-11-23
 
 ### Added

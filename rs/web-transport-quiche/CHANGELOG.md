@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Contextual errors now display only their own message. Follow `Error::source()`
+  to include the cause once in a full report. Async I/O errors retain the typed
+  stream error and peer close details.
+
 ## [0.9.0](https://github.com/moq-dev/web-transport/compare/web-transport-quiche-v0.8.4...web-transport-quiche-v0.9.0) - 2026-11-23
 
 ### Added

@@ -6,7 +6,7 @@ use super::ConnectionError;
 /// An error when reading or writing to a stream.
 #[derive(Clone, Error, Debug)]
 pub enum StreamError {
-    #[error("connection error: {0}")]
+    #[error("connection error")]
     Connection(#[from] ConnectionError),
 
     #[error("RESET_STREAM: {0}")]

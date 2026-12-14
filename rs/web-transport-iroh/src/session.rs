@@ -112,7 +112,8 @@ impl Session {
                 Err(err) => {
                     tracing::warn!(?err, "failed to read capsule");
                     peer_close.send_replace(Some(
-                        WebTransportError::CapsuleError(err.to_string()).into(),
+                        WebTransportError::CapsuleError(format!("{:#}", anyhow::Error::new(err)))
+                            .into(),
                     ));
                     this2
                         .conn

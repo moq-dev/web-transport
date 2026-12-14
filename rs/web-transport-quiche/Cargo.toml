@@ -21,6 +21,7 @@ all-features = true
 keylog = ["tokio-quiche/capture_keylogs"]
 
 [dependencies]
+anyhow = { workspace = true }
 boring = "5"
 bytes = "1"
 flume = "0.12"
@@ -50,7 +51,6 @@ web-transport-proto = { workspace = true }
 web-transport-trait = { workspace = true }
 
 [dev-dependencies]
-anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 rcgen = "0.14"
 sha2 = "0.11"

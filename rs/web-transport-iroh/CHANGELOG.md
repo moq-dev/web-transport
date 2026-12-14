@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Capsule error messages include the underlying cause.
 - [**breaking**] `SendStream::stopped()` now returns `StoppedError` on failure and
   `RecvStream::received_reset()` returns `ResetError`. Match `SessionError(err)` for
   session failures and `InvalidCode(raw)` for invalid peer codes. The receive

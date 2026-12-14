@@ -30,7 +30,7 @@ pub enum ConfigError {
     #[error("provider has no QUIC AES-128-GCM-SHA256 initial cipher suite")]
     NoInitialCipherSuite,
     /// The TLS configuration is invalid for QUIC.
-    #[error("invalid QUIC TLS configuration: {0}")]
+    #[error("invalid QUIC TLS configuration")]
     Tls(#[from] rustls::Error),
 }
 

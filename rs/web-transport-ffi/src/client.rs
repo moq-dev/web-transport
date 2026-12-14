@@ -6,7 +6,7 @@ use std::time::Duration;
 use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::CertificateDer;
 
-use crate::error::{map_client_error, WebTransportError};
+use crate::error::{map_client_error, report, WebTransportError};
 use crate::ffi::RUNTIME;
 use crate::session::Session;
 
@@ -129,7 +129,7 @@ impl Client {
         }
 
         let quic_config = web_transport_quinn::crypto::QuicClientConfig::try_from(tls_config)
-            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {e}")))?;
+            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {}", report(e))))?;
         let mut client_config = quinn::ClientConfig::new(Arc::new(quic_config));
         client_config.transport_config(transport.into());
 
