@@ -112,7 +112,7 @@ kt/
 
 ## Publishing
 
-Publishing to Maven Central is CI-only via `.github/workflows/release-kt.yml`, which runs on every `web-transport-ffi-v*` tag. Its publish step runs only when the repository variable `PUBLISH_KOTLIN` is `true`, and then needs the `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `SIGNING_KEY` and `SIGNING_PASSWORD` secrets.
+Publishing to Maven Central is CI-only via `.github/workflows/release-ffi.yml`, which runs on every `web-transport-ffi-v*` tag. The `ffi-release` environment must restrict deployments to `web-transport-ffi-v*` tags. The publish step runs only when the repository variable `PUBLISH_KOTLIN` is `true`, and then needs the `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `SIGNING_KEY` and `SIGNING_PASSWORD` secrets.
 
 ## Rejection diagnostics
 
