@@ -6,6 +6,9 @@ For an ergonomic Python API (async context managers, legacy exception hierarchy)
 
 See the [package and backend selection guide](../../PACKAGE-SELECTION.md) for alternatives and integration boundaries.
 
+Omitting `congestion_control` in `ClientConfig` or `ServerConfig` selects the
+transport default, as does an explicit `CongestionControl::Default`.
+
 Clients lazily share one socket per destination address family: IPv4 uses
 `0.0.0.0:0`, IPv6 uses IPv6-only `[::]:0`, and IPv4-mapped IPv6 uses IPv4.
 Socket setup errors are returned by `connect`. `close` and final client drop

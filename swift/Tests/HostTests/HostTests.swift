@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import WebTransport
@@ -28,17 +29,17 @@ final class HostTests: XCTestCase {
         let environment = ProcessInfo.processInfo.environment
         let certPath = try XCTUnwrap(environment["WEB_TRANSPORT_TEST_CERT"])
         let keyPath = try XCTUnwrap(environment["WEB_TRANSPORT_TEST_KEY"])
+        let leaf = try Data(contentsOf: URL(fileURLWithPath: certPath))
         let server = try Server(config: ServerConfig(
-            certificateChain: [try Data(contentsOf: URL(fileURLWithPath: certPath))],
+            certificateChain: [leaf],
             privateKey: try Data(contentsOf: URL(fileURLWithPath: keyPath)),
-            bind: "[::1]:0",
-            congestionControl: .default
+            bind: "[::1]:0"
         ))
         addTeardownBlock {
             try server.close(code: 0, reason: "Swift test cleanup")
             await server.waitClosed()
         }
-        let client = try Client(config: ClientConfig(noCertVerification: true, congestionControl: .default))
+        let client = try Client(config: ClientConfig(serverCertificateHashes: [Data(SHA256.hash(data: leaf))]))
         addTeardownBlock {
             try client.close(code: 0, reason: "Swift test cleanup")
             await client.waitClosed()
