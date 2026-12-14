@@ -1257,6 +1257,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancel_write_buf() {
+        let mut transport = noq::TransportConfig::default();
+        transport.stream_receive_window(cancel_write::WINDOW.into());
+        let (client, server, _endpoints) = pair_with(transport).await;
+        cancel_write::check(&Session::raw(server), &client).await;
+    }
+
+    #[tokio::test]
     async fn peer_stream_codes() {
         let (session, peer, _connect, _settings, _endpoints) = http3_pair().await;
         stream_codes::check(&session, &peer).await;
@@ -1957,3 +1965,7 @@ mod tests {
 #[cfg(test)]
 #[path = "../../tests/stream_codes.rs"]
 mod stream_codes;
+
+#[cfg(test)]
+#[path = "../../tests/cancel_write.rs"]
+mod cancel_write;
