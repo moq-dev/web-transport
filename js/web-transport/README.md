@@ -160,9 +160,17 @@ const reader = session.datagrams.readable.getReader();
 const { value: datagram } = await reader.read();
 ```
 
+### Statistics
+
+`session.reliability` is `"pending"` until ready, then `"supports-unreliable"` when the peer accepts datagrams, else `"reliable-only"`. `session.getStats()` reports the QUIC counters whose meaning matches the spec (`packetsSent`, `packetsLost`, `smoothedRtt`, `minRtt`, `estimatedSendRate`), stays readable after a graceful close, and rejects with `InvalidStateError` once the session failed (including a close while connecting). QUIC's received-packet and payload byte counts are omitted, since the backend only counts UDP datagrams and bytes.
+
+```ts
+const { smoothedRtt, packetsLost } = await session.getStats();
+```
+
 ### Stream errors
 
-A peer's RESET_STREAM errors the reader, and its STOP_SENDING errors the writer, with a `WebTransportError` whose `source` is `"stream"` and whose `streamErrorCode` is the peer's code. A session failure errors its streams with `source: "session"`. Pass a `WebTransportError` to `abort()` or `cancel()` to send a code of your own:
+A peer's RESET_STREAM errors the reader, and its STOP_SENDING rejects `writer.closed` with a `WebTransportError`. Both errors have `source: "stream"` and the peer's `streamErrorCode`, or `null` for an invalid code. A session failure errors its streams with `source: "session"`. Pass a `WebTransportError` to `abort()` or `cancel()` to send a code of your own.
 
 ```ts
 import { WebTransportError } from "@moq/web-transport";

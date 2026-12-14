@@ -13,6 +13,9 @@ The crate was originally derived from [`web-transport-quinn`].
 
 See the [package and backend selection guide](../../PACKAGE-SELECTION.md) for alternatives and integration boundaries.
 
+See [stream closure](../web-transport-trait/README.md#stream-closure) for the
+results of `stopped()`, `received_reset()` and the stream traits' `closed()`.
+
 ## Session closure
 
 A peer close capsule reports `WebTransportError::Closed` with its application code
