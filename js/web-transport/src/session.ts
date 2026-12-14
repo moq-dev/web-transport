@@ -139,7 +139,6 @@ export default class Session implements WebTransport {
 	constructor(url: string | URL, options?: SessionOptions);
 	/** Wrap a session accepted by the native server. */
 	constructor(session: NapiSession);
-	/** Initialize the streams and lifecycle promises for a new or accepted session. */
 	constructor(urlOrSession: string | URL | NapiSession, options?: SessionOptions) {
 		const ready = Promise.withResolvers<void>();
 		const closed = Promise.withResolvers<WebTransportCloseInfo>();

@@ -52,7 +52,7 @@ impl ClientBuilder {
         })
     }
 
-    /// Use the browser’s trust store to authenticate the server.
+    /// Use the browser's trust store to authenticate the server.
     pub fn with_system_roots(self) -> Result<Client, Error> {
         Ok(Client {
             inner: self.inner.with_system_roots(),

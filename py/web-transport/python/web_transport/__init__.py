@@ -171,7 +171,7 @@ class SendStream:
             reraise(e)
 
     async def wait_closed(self) -> int | None:
-        """Return the peer’s stop code or None after a clean finish."""
+        """Return the peer's stop code or None after a clean finish."""
         try:
             return await self._inner.wait_closed()
         except _UniffiError as e:
@@ -184,7 +184,7 @@ class SendStream:
 
     @priority.setter
     def priority(self, value: int) -> None:
-        """Change the stream’s scheduling priority."""
+        """Change the stream's scheduling priority."""
         self._inner.set_priority(value)
 
 
@@ -260,7 +260,7 @@ class RecvStream:
             reraise(e)
 
     async def wait_closed(self) -> int | None:
-        """Return the peer’s reset code or None after a clean end of stream."""
+        """Return the peer's reset code or None after a clean end of stream."""
         try:
             return await self._inner.wait_closed()
         except _UniffiError as e:
@@ -532,7 +532,7 @@ class Client:
             reraise(e)
 
     async def wait_closed(self) -> None:
-        """Wait for the client’s connections to drain."""
+        """Wait for the client's connections to drain."""
         await self._inner.wait_closed()
 
     async def connect(self, url: str) -> Session:

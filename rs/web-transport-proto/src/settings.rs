@@ -27,7 +27,8 @@ impl Setting {
         self.0.encode(buf)
     }
 
-    /// Whether this identifier is reserved for HTTP/3 greasing.
+    /// Whether [RFC 9114 §7.2.4.1](https://datatracker.ietf.org/doc/html/rfc9114#section-7.2.4.1)
+    /// reserves this identifier for HTTP/3 greasing.
     pub fn is_grease(&self) -> bool {
         self.0.is_grease()
     }
