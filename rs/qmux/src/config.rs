@@ -87,9 +87,9 @@ pub struct Config {
     /// reported by [`Session::stats`](web_transport_trait::Session::stats).
     ///
     /// Separate from the keep-alive ping, which fires on silence in either
-    /// direction. A zero duration disables RTT measurement, leaving
-    /// [`Stats::rtt`](web_transport_trait::Stats::rtt)
-    /// as `None`. Only the record-framed drafts (QMux01+) carry `QX_PING`.
+    /// direction. Zero disables periodic RTT probes. Keep-alive replies and
+    /// socket statistics can still supply RTT samples. Only the record-framed
+    /// drafts (QMux01+) carry `QX_PING`.
     /// Default: 1s.
     pub rtt_interval: Duration,
 }

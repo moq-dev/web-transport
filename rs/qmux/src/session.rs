@@ -421,7 +421,7 @@ struct SessionState<R: Reader> {
 
     // Draft-02 QX_PING sequence validation. `last_ping_recv` is the highest
     // sequence seen in a received QX_PING *request*, so we can enforce that they
-    // strictly increase. `pings_sent` (shared with the timer) is how many
+    // strictly increase. `pings_sent` (published by the writer) is how many
     // requests we've sent, bounding the sequence a received *response* may echo.
     last_ping_recv: Option<u64>,
     pings_sent: Arc<AtomicU64>,
@@ -547,6 +547,9 @@ struct WriterState<W: Writer> {
     // which our last send landed — published for keep-alive and idle scheduling.
     base: tokio::time::Instant,
     last_send_at: Arc<AtomicU64>,
+
+    // Number of requests handed to the transport, shared with the reader and timer.
+    pings_sent: Arc<AtomicU64>,
 
     // Stamped when a QX_PING request reaches the wire. The timer allocates the
     // sequence, but only the writer knows when it actually left.
@@ -809,6 +812,12 @@ impl<W: Writer> WriterState<W> {
         // transport's own keep-alive deadline is independent. A `feed` only
         // blocks once the transport's buffer is full.
         let len = bytes.len();
+        if let Some(sequence) = transmitted_ping {
+            // A response may arrive before feed returns. Publish before the
+            // peer can see the request, freeing one slot for the next probe.
+            self.pings_sent
+                .store(sequence.wrapping_add(1), Ordering::Release);
+        }
         self.writer_backpressured.store(true, Ordering::Release);
         let result = self.writer.feed(bytes).await;
         self.writer_backpressured.store(false, Ordering::Release);
@@ -964,6 +973,7 @@ mod writer_final_size_tests {
             closed: watch::Sender::new(None),
             base: tokio::time::Instant::now(),
             last_send_at: Arc::new(AtomicU64::new(0)),
+            pings_sent: Arc::new(AtomicU64::new(0)),
             rtt: Arc::new(Rtt::default()),
             close_fed: false,
             finished: Vec::new(),
@@ -1235,9 +1245,7 @@ struct TimerState {
     // Gates arming: the idle timeout only applies once params are exchanged.
     established: watch::Receiver<bool>,
 
-    // Count of QX_PING requests we've enqueued (i.e. sequences 0..pings_sent).
-    // Published for the reader task, which rejects (draft-02) a QX_PING response
-    // echoing a sequence we never sent.
+    // The writer catches up to next_ping_seq when it starts the queued request.
     pings_sent: Arc<AtomicU64>,
 
     // Cadence for RTT-measuring pings, or zero to send only keep-alives.
@@ -1356,8 +1364,8 @@ impl TimerState {
         // When we began deferring the idle close for backpressure, or `None` when
         // not deferring. Bounds the deferral to one extra idle window.
         let mut deferred_since: Option<tokio::time::Instant> = None;
-        // Millis at which we last enqueued a ping, so a wedged writer (its
-        // `last_send_at` frozen) doesn't make us re-enqueue one on every wake-up.
+        // Millis at which we last scheduled a ping, so a wedged writer (its
+        // `last_send_at` frozen) doesn't make us spin on an expired deadline.
         let mut last_ping_ms = self.last_send_at.load(Ordering::Acquire);
         let mut next_ping_seq: u64 = 0;
         let mut activity = IdleActivity::new(self.last_recv_at.load(Ordering::Acquire));
@@ -1391,21 +1399,17 @@ impl TimerState {
             let now = tokio::time::Instant::now();
 
             // Both clocks may have advanced while the timer slept.
-            // Skip the actual enqueue while the writer is wedged — a ping can't get
-            // out anyway, and we mustn't pile them behind a stalled socket — but
-            // still advance the marker so we don't spin.
             let ping_due = ping_deadline(last_ping_ms).is_some_and(|deadline| now >= deadline)
                 || rtt_every.is_some_and(|every| now >= rtt_ref + every);
             if ping_due {
-                if !self.writer_backpressured.load(Ordering::Acquire) {
+                // Keep one probe queued even if every deadline falls during a
+                // write. A stalled writer must not accumulate a probe backlog.
+                if self.pings_sent.load(Ordering::Acquire) == next_ping_seq {
                     let ping = Frame::Ping(crate::Ping {
                         sequence: next_ping_seq,
                         response: false,
                     });
                     next_ping_seq = next_ping_seq.wrapping_add(1);
-                    // Publish before the enqueue is observable so the reader never
-                    // sees a response to a ping it hasn't been told about.
-                    self.pings_sent.store(next_ping_seq, Ordering::Release);
                     if self.control.send(ping).is_err() {
                         return; // writer gone
                     }
@@ -2258,6 +2262,7 @@ impl Session {
             closed: closed.clone(),
             base,
             last_send_at: last_send_at.clone(),
+            pings_sent: pings_sent.clone(),
             rtt: rtt.clone(),
             close_fed: false,
             finished: Vec::new(),
@@ -5565,6 +5570,8 @@ mod teardown_tests {
 
 #[cfg(test)]
 mod ping_backpressure_tests {
+    mod idle;
+
     use super::*;
     use tokio::sync::Semaphore;
     use web_transport_trait::Session as _;
