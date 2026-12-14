@@ -57,7 +57,7 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(async move {
             match run_conn(conn).await {
                 Ok(()) => tracing::info!("connection closed"),
-                Err(err) => tracing::error!("connection closed: {err}"),
+                Err(err) => tracing::error!("connection closed: {err:#}"),
             }
         });
     }

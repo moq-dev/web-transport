@@ -219,7 +219,7 @@ impl<M: ez::Metrics> Server<M> {
                 Some(res) = self.accept.next() => {
                     match res {
                         Ok(session) => return Ok(Some(session)),
-                        Err(err) => tracing::warn!("ignoring failed handshake: {}", err),
+                        Err(err) => tracing::warn!("ignoring failed handshake: {:#}", anyhow::Error::new(err)),
                     }
                 }
                 else => return Ok(None),
