@@ -55,11 +55,7 @@ create_release() {
     if gh release view "$tag" > /dev/null 2>&1; then
         echo "Release exists, updating assets and metadata..."
         gh release upload "$tag" "$artifacts_dir"/* --clobber
-        if [ -n "$prev_tag" ]; then
-            gh release edit "$tag" --title "$title" --notes-start-tag "$prev_tag"
-        else
-            gh release edit "$tag" --title "$title"
-        fi
+        gh release edit "$tag" --title "$title"
     else
         echo "Creating new release..."
         if [ -n "$prev_tag" ]; then
