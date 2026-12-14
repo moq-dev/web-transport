@@ -89,12 +89,18 @@ function configToTransportParams(config: Required<Config>): TransportParams {
  * silently discarded, matching the W3C WebTransport semantics.
  */
 export class Datagrams implements WebTransportDatagramDuplexStream {
+	/** Initial receive queue capacity in datagrams, fixed at construction. */
 	incomingHighWaterMark = 1024;
+	/** Incoming age hint in milliseconds. QMux does not expire queued messages. */
 	incomingMaxAge: number | null = null;
+	/** Outgoing queue size hint. The scheduler manages its own send queue. */
 	outgoingHighWaterMark = 1024;
+	/** Outgoing age hint in milliseconds. QMux does not expire queued messages. */
 	outgoingMaxAge: number | null = null;
 
+	/** Incoming datagram payloads, in delivery order. */
 	readonly readable: ReadableStream<Uint8Array>;
+	/** Outgoing payloads. Unsupported or oversized datagrams are discarded. */
 	readonly writable: WritableStream<Uint8Array>;
 
 	#incoming!: ReadableStreamDefaultController<Uint8Array>;
@@ -102,7 +108,7 @@ export class Datagrams implements WebTransportDatagramDuplexStream {
 	// 0 until then (and forever if the peer doesn't accept datagrams).
 	#maxDatagramSize = 0;
 
-	/** @param send Enqueue a datagram payload onto the wire (best-effort). */
+	/** Create a datagram queue with a best-effort send callback. */
 	constructor(private send: (data: Uint8Array) => void) {
 		// A bounded queue: `pull` is a no-op, so `desiredSize` reflects the
 		// backlog and #push drops once it's full rather than buffering unboundedly.
@@ -126,6 +132,7 @@ export class Datagrams implements WebTransportDatagramDuplexStream {
 		});
 	}
 
+	/** Maximum outbound payload in bytes, or zero when datagrams are unavailable. */
 	get maxDatagramSize(): number {
 		return this.#maxDatagramSize;
 	}
@@ -536,19 +543,29 @@ export type ReliabilityMode = "pending" | "reliable-only" | "supports-unreliable
 
 /** W3C `WebTransportDatagramStats`, declared locally because TypeScript 7.0's DOM lib omits it. */
 export interface DatagramStats {
+	/** Incoming datagrams discarded when the receive queue was full. */
 	droppedIncoming?: number;
+	/** Incoming datagrams discarded after exceeding their maximum age. */
 	expiredIncoming?: number;
+	/** Outgoing datagrams that expired before transmission. */
 	expiredOutgoing?: number;
+	/** Sent datagrams declared lost. */
 	lostOutgoing?: number;
 }
 
 /** W3C `WebTransportConnectionStats`, declared locally because TypeScript 7.0's DOM lib omits it. */
 export interface ConnectionStats {
+	/** Total bytes sent on the connection. */
 	bytesSent?: number;
+	/** Packets sent, including retransmissions. */
 	packetsSent?: number;
+	/** Bytes in packets declared lost. */
 	bytesLost?: number;
+	/** Packets declared lost. */
 	packetsLost?: number;
+	/** Total bytes received on the connection. */
 	bytesReceived?: number;
+	/** Packets received on the connection. */
 	packetsReceived?: number;
 	/** Milliseconds. */
 	smoothedRtt?: number;
@@ -556,12 +573,15 @@ export interface ConnectionStats {
 	rttVariation?: number;
 	/** Milliseconds. */
 	minRtt?: number;
+	/** Datagram counters available for this connection. */
 	datagrams: DatagramStats;
 	/** Bits per second. */
 	estimatedSendRate?: number | null;
+	/** Whether the sender is using all available capacity. */
 	atSendCapacity?: boolean;
 }
 
+/** A WebTransport-compatible session multiplexed over a WebSocket. */
 export default class Session implements WebTransport {
 	// The transport: a native `WebSocketStream` when the platform has one (real
 	// backpressure), otherwise the `@moq/web-socket-stream` ponyfill over a plain
@@ -592,27 +612,33 @@ export default class Session implements WebTransport {
 	// with the actual version derived from `ws.protocol`.
 	#version: WireFormat = "webtransport";
 
+	#protocol = "";
+
 	/** The negotiated application-level subprotocol, or empty string if none.
 	 *
 	 * The prefix is stripped; this returns only the application protocol name.
 	 */
-	#protocol = "";
 	get protocol(): string {
 		return this.#protocol;
 	}
 
+	/** Resolves when the session is ready to use or rejects if setup fails. */
 	readonly ready: Promise<void>;
 	#readyResolve: () => void;
 	#readyReject: (err: Error) => void;
+	/** Resolves with application close details or rejects on transport failure. */
 	readonly closed: Promise<WebTransportCloseInfo>;
 	#closedResolve: (info: WebTransportCloseInfo) => void;
 	#closedReject: (err: Error) => void;
 
+	/** Bidirectional streams opened by the peer. */
 	readonly incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
 	#incomingBidirectionalQueue: IncomingStreamQueue<WebTransportBidirectionalStream>;
+	/** Receive-only streams opened by the peer. */
 	readonly incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
 	#incomingUnidirectionalQueue: IncomingStreamQueue<ReadableStream<Uint8Array>>;
 
+	/** Message queues for negotiated QMux datagrams over the reliable WebSocket. */
 	readonly datagrams = new Datagrams((data) => this.#sendDatagram(data));
 
 	// Flow control state
@@ -1973,6 +1999,7 @@ export default class Session implements WebTransport {
 		}, 100);
 	}
 
+	/** Close the session with an optional application code and reason. */
 	close(info?: { closeCode?: number; reason?: string }) {
 		if (this.#closed) return;
 		const code = info?.closeCode ?? 0;
@@ -1994,6 +2021,7 @@ export default class Session implements WebTransport {
 		this.#wss?.setHighWaterMark?.(this.#sendBufferSize);
 	}
 
+	/** Reports the default congestion control mode. */
 	get congestionControl(): WebTransportCongestionControl {
 		return "default";
 	}

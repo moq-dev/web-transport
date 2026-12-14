@@ -144,7 +144,7 @@ impl Session {
         self.session().max_datagram_size() as u64
     }
 
-    /// Remote peer address as a `(host, port)` tuple.
+    /// Current IP address and UDP port of the peer.
     pub fn remote_address(&self) -> RemoteAddress {
         let addr = self.session().remote_address();
         RemoteAddress {
@@ -162,13 +162,17 @@ impl Session {
 /// Pair returned by [`Session::open_bi`] / [`Session::accept_bi`].
 #[derive(uniffi::Record)]
 pub struct BiStream {
+    /// Writable half of the stream.
     pub send: Arc<SendStream>,
+    /// Readable half of the stream.
     pub recv: Arc<RecvStream>,
 }
 
 /// IP address + port of a remote peer.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct RemoteAddress {
+    /// IPv4 or IPv6 address in text form.
     pub host: String,
+    /// UDP port number.
     pub port: u16,
 }

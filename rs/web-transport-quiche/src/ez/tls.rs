@@ -17,12 +17,15 @@ use tokio_quiche::settings::TlsCertificatePaths;
 
 /// A certificate chain and private key.
 pub struct CertifiedKey {
+    /// DER certificate chain, starting with the server certificate.
     pub chain: Vec<CertificateDer<'static>>,
+    /// Private key corresponding to the first certificate.
     pub key: PrivateKeyDer<'static>,
 }
 
 /// Resolves certificates dynamically based on server name (SNI).
 pub trait CertResolver: Send + Sync {
+    /// Select a certificate and key for the optional TLS server name, or decline with `None`.
     fn resolve(&self, server_name: Option<&str>) -> Option<CertifiedKey>;
 }
 

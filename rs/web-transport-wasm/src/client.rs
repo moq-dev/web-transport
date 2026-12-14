@@ -15,6 +15,7 @@ pub struct ClientBuilder {
 }
 
 impl ClientBuilder {
+    /// Start with the browser's default WebTransport options.
     pub fn new() -> Self {
         Self::default()
     }
@@ -77,6 +78,7 @@ impl ClientBuilder {
         }
     }
 
+    /// Verify the server certificate with the browser's trust store.
     pub fn with_system_roots(self) -> Client {
         Client {
             options: self.options,

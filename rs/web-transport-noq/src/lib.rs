@@ -23,6 +23,8 @@
 //! If you want to support HTTP/3 on the same host/port, you should use another crate (ex. `h3-webtransport`).
 //! If you want to support multiple WebTransport sessions over the same QUIC connection... you should just dial a new QUIC connection instead.
 
+#![warn(missing_docs)]
+
 // External
 #[cfg(target_os = "android")]
 mod android;

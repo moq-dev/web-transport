@@ -141,7 +141,9 @@ export interface NapiClientOptions {
 
 /** Info about why a session was closed, matching W3C WebTransportCloseInfo. */
 export interface NapiCloseInfo {
+	/** Application code sent when closing the session. */
 	closeCode: number;
+	/** Explanation supplied by the closing endpoint. */
 	reason: string;
 }
 
@@ -193,11 +195,13 @@ export interface NapiStats {
 
 /** A stream failure carrying the fields of W3C `WebTransportError`. */
 export interface NapiStreamError {
+	/** Whether the failure affects one stream or the whole session. */
 	source: NapiErrorSource;
 	/**
 	 * The peer's RESET_STREAM or STOP_SENDING code, or null for a session failure or a code
 	 * outside the WebTransport range.
 	 */
 	streamErrorCode?: number;
+	/** Diagnostic text for the JavaScript error. */
 	message: string;
 }

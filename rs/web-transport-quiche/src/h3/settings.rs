@@ -7,15 +7,19 @@ use crate::ez;
 /// An error returned when exchanging HTTP/3 SETTINGS frames.
 #[derive(Error, Debug, Clone)]
 pub enum SettingsError {
+    /// The HTTP/3 settings could not be decoded.
     #[error("protocol error")]
     Proto(#[from] web_transport_proto::SettingsError),
 
+    /// The peer did not advertise WebTransport support.
     #[error("WebTransport is not supported")]
     WebTransportUnsupported,
 
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     Connection(#[from] ez::ConnectionError),
 
+    /// The HTTP/3 control stream failed.
     #[error("stream error")]
     Stream(#[from] ez::StreamError),
 }

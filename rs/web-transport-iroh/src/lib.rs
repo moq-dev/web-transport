@@ -22,6 +22,8 @@
 //! [iroh documentation]: https://docs.rs/iroh/latest/iroh/
 //! [connections]: https://docs.rs/iroh/latest/iroh/endpoint/struct.Connection.html
 
+#![warn(missing_docs)]
+
 mod client;
 mod connect;
 mod error;

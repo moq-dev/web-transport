@@ -7,12 +7,15 @@ use crate::ez;
 /// An error returned when exchanging the HTTP/3 CONNECT handshake.
 #[derive(Error, Debug, Clone)]
 pub enum ConnectError {
+    /// The CONNECT message could not be encoded or decoded.
     #[error("protocol error")]
     Proto(#[from] web_transport_proto::ConnectError),
 
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     Connection(#[from] ez::ConnectionError),
 
+    /// The CONNECT stream failed.
     #[error("stream error")]
     Stream(#[from] ez::StreamError),
 
@@ -23,7 +26,7 @@ pub enum ConnectError {
 
 /// An HTTP/3 CONNECT request/response for establishing a WebTransport session.
 pub struct Connecting {
-    // The request that was sent by the client.
+    /// The CONNECT request received from the client.
     pub request: ConnectRequest,
 
     // The CONNECT stream, kept open for the session's lifetime.

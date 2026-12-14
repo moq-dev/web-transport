@@ -8,14 +8,32 @@ use crate::{Frame, VarInt, VarIntUnexpectedEnd, MAX_FRAME_SIZE};
 // CloseWebTransportSession capsule type (draft-ietf-webtrans-http3-06).
 const CLOSE_WEBTRANSPORT_SESSION_TYPE: u64 = 0x2843;
 
+/// A control message carried in DATA frames on the CONNECT stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Capsule {
-    CloseWebTransportSession { code: u32, reason: String },
-    Grease { num: u64 },
-    Unknown { typ: VarInt, payload: Bytes },
+    /// End the WebTransport session.
+    CloseWebTransportSession {
+        /// Application close code.
+        code: u32,
+        /// UTF-8 explanation of the close.
+        reason: String,
+    },
+    /// A reserved capsule that exercises handling of unknown types.
+    Grease {
+        /// Index N in the reserved type formula `0x29 * N + 0x17`.
+        num: u64,
+    },
+    /// An unrecognized capsule with its contents preserved.
+    Unknown {
+        /// Capsule type identifier.
+        typ: VarInt,
+        /// Raw bytes following the capsule length.
+        payload: Bytes,
+    },
 }
 
 impl Capsule {
+    /// Decode one capsule from its type, length, and payload.
     pub fn decode<B: Buf>(buf: &mut B) -> Result<Self, CapsuleError> {
         let typ = VarInt::decode(buf)?;
         let length = VarInt::decode(buf)?;
@@ -74,6 +92,7 @@ impl Capsule {
         }
     }
 
+    /// Append the capsule type, length, and payload to the buffer.
     pub fn encode<B: BufMut>(&self, buf: &mut B) {
         match self {
             Self::CloseWebTransportSession {
@@ -136,21 +155,27 @@ fn is_grease(val: u64) -> Option<u64> {
     }
 }
 
+/// Failure reading a capsule from a buffer or CONNECT stream.
 #[derive(Debug, Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum CapsuleError {
+    /// The capsule or its enclosing frame was truncated.
     #[error("unexpected end of buffer")]
     UnexpectedEnd,
 
+    /// The close reason is not valid UTF-8.
     #[error("invalid UTF-8")]
     InvalidUtf8,
 
+    /// The declared payload exceeds the size limit.
     #[error("message too long")]
     MessageTooLong,
 
+    /// A variable-length integer was truncated.
     #[error("varint decode error")]
     VarInt(#[from] VarIntUnexpectedEnd),
 
+    /// Reading the CONNECT stream failed.
     #[error("io error")]
     Io(#[source] Arc<std::io::Error>),
 }
@@ -172,6 +197,7 @@ pub struct Http3CapsuleReader<S> {
 }
 
 impl<S: AsyncRead + Unpin> Http3CapsuleReader<S> {
+    /// Start reading capsules at an HTTP/3 frame boundary.
     pub fn new(stream: S) -> Self {
         Self {
             stream,

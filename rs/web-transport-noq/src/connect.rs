@@ -4,14 +4,18 @@ use web_transport_proto::{ConnectRequest, ConnectResponse, VarInt};
 
 use thiserror::Error;
 
+/// An error exchanging the HTTP/3 CONNECT request and response.
 #[derive(Error, Debug, Clone)]
 pub enum ConnectError {
+    /// The CONNECT message could not be encoded or decoded.
     #[error("protocol error")]
     ProtoError(#[from] web_transport_proto::ConnectError),
 
+    /// The underlying QUIC connection failed.
     #[error("connection error")]
     ConnectionError(#[from] noq::ConnectionError),
 
+    /// Writing to the CONNECT stream failed.
     #[error("write error")]
     WriteError(#[from] noq::WriteError),
 
@@ -19,6 +23,7 @@ pub enum ConnectError {
     /// The peer rejected the session; includes its status, protocol and headers.
     ErrorStatus(Box<ConnectResponse>),
 
+    /// The selected application protocol was not offered by the client.
     #[error("server returned protocol not in request: {0}")]
     ProtocolMismatch(String),
 }

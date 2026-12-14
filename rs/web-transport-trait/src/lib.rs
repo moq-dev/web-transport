@@ -1,3 +1,7 @@
+//! Transport-independent interfaces for WebTransport sessions, streams, and statistics.
+
+#![warn(missing_docs)]
+
 pub mod poll;
 mod util;
 
@@ -107,8 +111,11 @@ pub trait Error: std::error::Error + MaybeSend + MaybeSync + 'static {
 /// The session can be cloned to create multiple handles.
 /// The session will be closed on drop.
 pub trait Session: Clone + MaybeSend + MaybeSync + 'static {
+    /// Writable stream half returned by this session.
     type SendStream: SendStream;
+    /// Readable stream half returned by this session.
     type RecvStream: RecvStream;
+    /// Failure reported by a session operation.
     type Error: Error;
 
     /// Block until the peer creates a new unidirectional stream.
@@ -171,6 +178,7 @@ pub trait Session: Clone + MaybeSend + MaybeSync + 'static {
 /// QUIC streams have flow control, which means the send rate is limited by the peer's receive window.
 /// The stream will be closed with a graceful FIN when dropped.
 pub trait SendStream: MaybeSend {
+    /// Failure reported by a send operation.
     type Error: Error;
 
     /// Write some of the buffer to the stream, returning how many bytes were
@@ -319,6 +327,7 @@ impl<E: std::error::Error + 'static> std::error::Error for ReadAllError<E> {
 /// All bytes are flushed in order and the stream is flow controlled.
 /// The stream will be closed with STOP_SENDING code=0 when dropped.
 pub trait RecvStream: MaybeSend {
+    /// Failure reported by a receive operation.
     type Error: Error;
 
     /// Read some data into the provided slice.

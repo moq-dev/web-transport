@@ -136,6 +136,7 @@ impl fmt::Display for VarInt {
 }
 
 impl VarInt {
+    /// Consume one QUIC variable-length integer from the buffer.
     pub fn decode<B: Buf>(r: &mut B) -> Result<Self, VarIntUnexpectedEnd> {
         if !r.has_remaining() {
             return Err(VarIntUnexpectedEnd);
@@ -211,6 +212,7 @@ impl VarInt {
         Ok(Some(v))
     }
 
+    /// Append the shortest QUIC encoding of this integer.
     pub fn encode<B: BufMut>(&self, w: &mut B) {
         let x = self.0;
         if x < 2u64.pow(6) {
@@ -226,6 +228,7 @@ impl VarInt {
         }
     }
 
+    /// Write the shortest QUIC encoding of this integer to the stream.
     pub async fn write<S: AsyncWrite + Unpin>(
         &self,
         stream: &mut S,
@@ -250,6 +253,7 @@ impl VarInt {
 #[error("value too large for varint encoding")]
 pub struct VarIntBoundsExceeded;
 
+/// A complete variable-length integer could not be read or written.
 #[derive(Error, Debug, Copy, Clone, Eq, PartialEq)]
 #[error("unexpected end of buffer")]
 pub struct VarIntUnexpectedEnd;

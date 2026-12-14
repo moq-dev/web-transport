@@ -10,9 +10,12 @@
  *  socket error, decode failure, ...).
  */
 export class SessionError extends Error implements Pick<WebTransportError, "source" | "streamErrorCode"> {
+	/** Identifies a failure affecting the entire session. */
 	readonly source = "session" as const;
+	/** Always null because the failure affects the session. */
 	readonly streamErrorCode = null;
 
+	/** Describe a session failure and optionally retain its cause. */
 	constructor(message: string, options?: { cause?: unknown }) {
 		super(message, options);
 		this.name = "WebTransportError";
@@ -28,9 +31,12 @@ export class SessionError extends Error implements Pick<WebTransportError, "sour
  *  than being formatted into the message and lost.
  */
 export class StreamError extends Error implements Pick<WebTransportError, "source" | "streamErrorCode"> {
+	/** Identifies a failure confined to one stream. */
 	readonly source = "stream" as const;
+	/** Application code from a stream reset or stop request. */
 	readonly streamErrorCode: number;
 
+	/** Create a stream error with the supplied application code. */
 	constructor(code: number, message = "stream reset") {
 		super(`${message}: ${code}`);
 		this.name = "WebTransportError";

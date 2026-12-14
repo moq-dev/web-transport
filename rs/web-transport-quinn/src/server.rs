@@ -203,6 +203,7 @@ impl Request {
         })
     }
 
+    /// Accept the request with 200 OK and no application protocol.
     pub async fn ok(self) -> Result<Session, ServerError> {
         self.respond(ConnectResponse::default()).await
     }

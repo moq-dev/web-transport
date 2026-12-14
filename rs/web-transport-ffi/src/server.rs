@@ -1,6 +1,4 @@
 //! WebTransport server wrapped for UniFFI.
-//!
-//! Mirrors `rs/web-transport-python/src/server.rs`.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -13,25 +11,28 @@ use crate::error::{map_server_error, report, HttpHeader, WebTransportError};
 use crate::ffi::{spawn_abortable, RUNTIME};
 use crate::session::{RemoteAddress, Session};
 
-/// Server configuration record.
-///
-/// `certificate_chain` is a list of DER-encoded certs (leaf first), and
-/// `private_key` is the DER-encoded private key. `bind` accepts any address
-/// quinn understands, e.g. `"[::]:4433"` or `"0.0.0.0:4433"`.
+/// TLS credentials, listening address, and transport options for a server.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ServerConfig {
+    /// DER certificates, starting with the server certificate.
     pub certificate_chain: Vec<Vec<u8>>,
+    /// DER private key for the server certificate.
     pub private_key: Vec<u8>,
+    /// Local IP address and UDP port. Port zero requests an available port.
     #[uniffi(default = "[::]:4433")]
     pub bind: String,
+    /// Congestion controller for new connections.
     #[uniffi(default = None)]
     pub congestion_control: Option<CongestionControl>,
+    /// Idle timeout in seconds, or None to impose no local timeout.
     #[uniffi(default = Some(30.0))]
     pub max_idle_timeout_secs: Option<f64>,
+    /// Interval between keep-alive probes in seconds, or None to disable them.
     #[uniffi(default = None)]
     pub keep_alive_interval_secs: Option<f64>,
 }
 
+/// A listening endpoint for incoming WebTransport requests.
 #[derive(uniffi::Object)]
 pub struct Server {
     inner: Arc<Mutex<web_transport_quinn::Server>>,
@@ -42,6 +43,7 @@ pub struct Server {
 
 #[uniffi::export]
 impl Server {
+    /// Bind the configured UDP address and start listening.
     #[uniffi::constructor]
     pub fn new(config: ServerConfig) -> Result<Arc<Self>, WebTransportError> {
         let addr: SocketAddr = config
@@ -152,7 +154,7 @@ impl Server {
         let _ = handle.await;
     }
 
-    /// The local `(host, port)` the server is bound to.
+    /// Local IP address and UDP port the server is bound to.
     pub fn local_addr(&self) -> RemoteAddress {
         self.local_addr.clone()
     }
@@ -181,6 +183,7 @@ impl Drop for Server {
     }
 }
 
+/// An incoming CONNECT request that can be accepted or rejected once.
 #[derive(uniffi::Object)]
 pub struct SessionRequest {
     inner: tokio::sync::Mutex<Option<web_transport_quinn::Request>>,
@@ -210,7 +213,7 @@ impl SessionRequest {
         self.url.clone()
     }
 
-    /// The remote peer's `(host, port)`.
+    /// Client IP address and UDP port when the request arrived.
     pub fn remote_address(&self) -> RemoteAddress {
         self.remote_address.clone()
     }

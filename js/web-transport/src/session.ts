@@ -66,6 +66,7 @@ export interface TransportOptions {
 	keepAliveInterval?: number;
 }
 
+/** Connection, certificate verification, and QUIC options for a Node.js session. */
 export interface SessionOptions extends WebTransportOptions, TransportOptions {
 	/** Skip all certificate verification. Only use for testing. */
 	serverCertificateDisableVerify?: boolean;
@@ -78,19 +79,29 @@ export type ReliabilityMode = "pending" | "reliable-only" | "supports-unreliable
 
 /** W3C `WebTransportDatagramStats`, declared locally because TypeScript 7.0's DOM lib omits it. */
 export interface DatagramStats {
+	/** Incoming datagrams discarded when the receive queue was full. */
 	droppedIncoming?: number;
+	/** Incoming datagrams discarded after exceeding their maximum age. */
 	expiredIncoming?: number;
+	/** Outgoing datagrams that expired before transmission. */
 	expiredOutgoing?: number;
+	/** Sent datagrams declared lost. */
 	lostOutgoing?: number;
 }
 
 /** W3C `WebTransportConnectionStats`, declared locally because TypeScript 7.0's DOM lib omits it. */
 export interface ConnectionStats {
+	/** Total bytes sent on the connection. */
 	bytesSent?: number;
+	/** Packets sent, including retransmissions. */
 	packetsSent?: number;
+	/** Bytes in packets declared lost. */
 	bytesLost?: number;
+	/** Packets declared lost. */
 	packetsLost?: number;
+	/** Total bytes received on the connection. */
 	bytesReceived?: number;
+	/** Packets received on the connection. */
 	packetsReceived?: number;
 	/** Milliseconds. */
 	smoothedRtt?: number;
@@ -98,15 +109,21 @@ export interface ConnectionStats {
 	rttVariation?: number;
 	/** Milliseconds. */
 	minRtt?: number;
+	/** Datagram counters available for this connection. */
 	datagrams: DatagramStats;
 	/** Bits per second. */
 	estimatedSendRate?: number | null;
+	/** Whether the sender is using all available capacity. */
 	atSendCapacity?: boolean;
 }
 
+/** A WebTransport session over HTTP/3 backed by the native Node.js binding. */
 export default class Session implements WebTransport {
+	/** Resolves when the session is ready to use or rejects if setup fails. */
 	readonly ready: Promise<void>;
+	/** Resolves with application close details or rejects on transport failure. */
 	readonly closed: Promise<WebTransportCloseInfo>;
+	/** Readable and writable queues for unreliable messages. */
 	readonly datagrams: WebTransportDatagramDuplexStream;
 
 	#session: NapiSession | undefined;
@@ -118,9 +135,9 @@ export default class Session implements WebTransport {
 	#incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream> | undefined;
 	#incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>> | undefined;
 
-	// Construct from URL (client-side polyfill)
+	/** Connect to a WebTransport server at the given URL. */
 	constructor(url: string | URL, options?: SessionOptions);
-	// Construct from existing NapiSession (server-side)
+	/** Wrap a session accepted by the native server. */
 	constructor(session: NapiSession);
 	constructor(urlOrSession: string | URL | NapiSession, options?: SessionOptions) {
 		const ready = Promise.withResolvers<void>();
@@ -206,10 +223,12 @@ export default class Session implements WebTransport {
 		}
 	}
 
+	/** Negotiated application protocol, or an empty string if none was selected. */
 	get protocol(): string {
 		return this.#session?.protocol ?? "";
 	}
 
+	/** Bidirectional streams opened by the peer. */
 	get incomingBidirectionalStreams(): ReadableStream<WebTransportBidirectionalStream> {
 		if (!this.#incomingBidirectionalStreams) {
 			this.#incomingBidirectionalStreams = new ReadableStream({
@@ -236,6 +255,7 @@ export default class Session implements WebTransport {
 		return this.#incomingBidirectionalStreams;
 	}
 
+	/** Receive-only streams opened by the peer. */
 	get incomingUnidirectionalStreams(): ReadableStream<ReadableStream<Uint8Array>> {
 		if (!this.#incomingUnidirectionalStreams) {
 			this.#incomingUnidirectionalStreams = new ReadableStream({
@@ -258,6 +278,7 @@ export default class Session implements WebTransport {
 		return this.#incomingUnidirectionalStreams;
 	}
 
+	/** Open a stream with independent readable and writable halves. */
 	async createBidirectionalStream(): Promise<WebTransportBidirectionalStream> {
 		await this.ready;
 		if (!this.#session) throw new Error("session not connected");
@@ -271,6 +292,7 @@ export default class Session implements WebTransport {
 		};
 	}
 
+	/** Open a send-only stream to the peer. */
 	async createUnidirectionalStream(): Promise<WritableStream<Uint8Array>> {
 		await this.ready;
 		if (!this.#session) throw new Error("session not connected");
@@ -280,6 +302,7 @@ export default class Session implements WebTransport {
 		return wrapSendStream(send);
 	}
 
+	/** Close the session with an optional application code and reason. */
 	close(info?: { closeCode?: number; reason?: string }): void {
 		const closeCode = info?.closeCode ?? 0;
 		const reason = info?.reason ?? "";
@@ -292,6 +315,7 @@ export default class Session implements WebTransport {
 		}
 	}
 
+	/** Reports the default congestion control mode. */
 	get congestionControl(): WebTransportCongestionControl {
 		return "default";
 	}

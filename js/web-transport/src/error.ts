@@ -2,9 +2,12 @@ import type { NapiStreamError } from "../napi.cjs";
 
 /** The W3C `WebTransportError`, which Node and Bun do not define: a stream reset or stop, or a session failure. */
 export class WebTransportError extends DOMException {
+	/** Whether the failure affects one stream or the whole session. */
 	readonly source: WebTransportErrorSource;
+	/** Application stream code, or null if unavailable. */
 	readonly streamErrorCode: number | null;
 
+	/** Create a stream or session error with an optional application code. */
 	constructor(message = "", options: WebTransportErrorOptions = {}) {
 		super(message, "WebTransportError");
 		this.source = options.source ?? "stream";

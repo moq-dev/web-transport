@@ -4,7 +4,8 @@
 //!  - native: [web-transport-quinn](https://docs.rs/web-transport-quinn/latest)
 //!  - web: [web-transport-wasm](https://docs.rs/web-transport-wasm/latest)
 //!
-//! WASM lacks server support, so for native you first establish a [web_transport_quinn::Session] and then use [Session::from()] to cast to this generic interface.
+//! On native servers, convert a [Quinn session](https://docs.rs/web-transport-quinn/latest/web_transport_quinn/struct.Session.html)
+//! with [`Session::from`]. The browser backend supports clients only.
 //!
 //! # Platform-specific client setup
 //!
@@ -41,6 +42,8 @@
 //! for certificate pinning subject to the browser's certificate restrictions.
 //! On native targets, `with_system_roots` verifies with the operating system's
 //! trust store.
+
+#![warn(missing_docs)]
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "quinn.rs"]

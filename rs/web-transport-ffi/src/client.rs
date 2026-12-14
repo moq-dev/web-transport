@@ -13,9 +13,12 @@ use crate::session::Session;
 /// Congestion control algorithm exposed via UniFFI.
 #[derive(Debug, Clone, Copy, Default, uniffi::Enum)]
 pub enum CongestionControl {
+    /// Use Quinn's default congestion controller.
     #[default]
     Default,
+    /// Use CUBIC to favor throughput.
     Throughput,
+    /// Use BBR to favor low latency.
     LowLatency,
 }
 
@@ -25,14 +28,19 @@ pub enum CongestionControl {
 /// `no_cert_verification` are mutually exclusive.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ClientConfig {
+    /// Accepted SHA-256 fingerprints of the DER server certificate, or None for platform trust.
     #[uniffi(default = None)]
     pub server_certificate_hashes: Option<Vec<Vec<u8>>>,
+    /// Skip server certificate verification. Unsafe outside tests.
     #[uniffi(default = false)]
     pub no_cert_verification: bool,
+    /// Congestion controller for new connections.
     #[uniffi(default = None)]
     pub congestion_control: Option<CongestionControl>,
+    /// Idle timeout in seconds, or None to impose no local timeout.
     #[uniffi(default = Some(30.0))]
     pub max_idle_timeout_secs: Option<f64>,
+    /// Interval between keep-alive probes in seconds, or None to disable them.
     #[uniffi(default = None)]
     pub keep_alive_interval_secs: Option<f64>,
 }
@@ -49,6 +57,7 @@ impl Default for ClientConfig {
     }
 }
 
+/// A reusable endpoint for opening outgoing WebTransport sessions.
 #[derive(uniffi::Object)]
 pub struct Client {
     inner: web_transport_quinn::Client,

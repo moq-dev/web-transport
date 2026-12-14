@@ -1,8 +1,6 @@
 //! Outgoing WebTransport stream wrapped for UniFFI.
 //!
-//! Mirrors `rs/web-transport-python/src/send_stream.rs` — the cancellable
-//! write pattern is preserved so `reset()` can interrupt an in-flight
-//! `write()`/`finish()` and send RESET_STREAM.
+//! Resetting the stream interrupts an in-flight write and sends RESET_STREAM.
 
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -13,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::error::{map_write_error, WebTransportError};
 use crate::ffi::{spawn_abortable, RUNTIME};
 
+/// The writable direction of a WebTransport stream.
 #[derive(uniffi::Object)]
 pub struct SendStream {
     inner: Arc<Mutex<web_transport_quinn::SendStream>>,
@@ -136,6 +135,7 @@ impl SendStream {
         self.priority.load(Ordering::Relaxed)
     }
 
+    /// Set the scheduling priority. Higher values take precedence.
     pub fn set_priority(&self, value: i32) {
         self.priority.store(value, Ordering::Relaxed);
         if let Ok(g) = self.inner.try_lock() {

@@ -898,6 +898,7 @@ fn log_header_error(err: SessionError, direction: &'static str) {
     }
 }
 
+/// A snapshot of transport statistics for the session.
 pub struct SessionStats {
     stats: quinn::ConnectionStats,
     rtt: std::time::Duration,
