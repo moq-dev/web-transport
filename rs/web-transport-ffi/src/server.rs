@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 
 use crate::client::{build_server_tls, CongestionControl};
-use crate::error::{map_server_error, HttpHeader, WebTransportError};
+use crate::error::{map_server_error, report, HttpHeader, WebTransportError};
 use crate::ffi::{spawn_abortable, RUNTIME};
 use crate::session::{RemoteAddress, Session};
 
@@ -84,14 +84,14 @@ impl Server {
         let transport_config = Arc::new(transport);
 
         let quic = web_transport_quinn::crypto::QuicServerConfig::try_from(tls)
-            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {e}")))?;
+            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {}", report(e))))?;
         let mut server_config = web_transport_quinn::crypto::server_config(Arc::new(quic))
-            .map_err(|e| WebTransportError::invalid(e.to_string()))?;
+            .map_err(|e| WebTransportError::invalid(report(e)))?;
         server_config.transport_config(transport_config.clone());
 
         let _guard = RUNTIME.enter();
         let endpoint_config = web_transport_quinn::crypto::endpoint_config()
-            .map_err(|e| WebTransportError::invalid(e.to_string()))?;
+            .map_err(|e| WebTransportError::invalid(report(e)))?;
         let socket = std::net::UdpSocket::bind(addr)
             .map_err(|e| WebTransportError::Io(format!("failed to bind: {e}")))?;
         let endpoint = quinn::Endpoint::new(
@@ -164,9 +164,9 @@ impl Server {
     ) -> Result<(), WebTransportError> {
         let tls = build_server_tls(certificate_chain, private_key)?;
         let quic = web_transport_quinn::crypto::QuicServerConfig::try_from(tls)
-            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {e}")))?;
+            .map_err(|e| WebTransportError::invalid(format!("QUIC config: {}", report(e))))?;
         let mut server_config = web_transport_quinn::crypto::server_config(Arc::new(quic))
-            .map_err(|e| WebTransportError::invalid(e.to_string()))?;
+            .map_err(|e| WebTransportError::invalid(report(e)))?;
         server_config.transport_config(self.transport_config.clone());
         self.endpoint.set_server_config(Some(server_config));
         Ok(())
@@ -251,7 +251,7 @@ impl SessionRequest {
         // Validate reserved fields and size before consuming the request.
         response
             .encode(&mut Vec::new())
-            .map_err(|e| WebTransportError::invalid(format!("invalid response: {e}")))?;
+            .map_err(|e| WebTransportError::invalid(format!("invalid response: {}", report(e))))?;
         let request = {
             let mut guard = self.inner.lock().await;
             if let (Some(protocol), Some(request)) = (&response.protocol, guard.as_ref()) {

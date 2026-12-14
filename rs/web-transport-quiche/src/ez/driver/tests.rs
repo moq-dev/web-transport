@@ -558,3 +558,26 @@ fn stale_send_notification_wakes_writer_after_ack() {
         Poll::Ready(Ok(1))
     ));
 }
+
+#[tokio::test]
+async fn close_chain_survives_async_io() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let state = Lock::new(DriverState::new(false));
+    let id = StreamId::CLIENT_BI;
+    let mut recv = crate::ez::RecvStream::new(id, Lock::new(RecvState::new(id)), state.clone());
+    let mut send = crate::ez::SendStream::new_test_on(&state, id);
+    let _ = state
+        .lock()
+        .finish_close(ConnectionError::Remote(48621, "peer-drained".into()));
+    for error in [
+        AsyncReadExt::read(&mut recv, &mut [0]).await.unwrap_err(),
+        AsyncWriteExt::write(&mut send, b"x").await.unwrap_err(),
+    ] {
+        assert!(error.get_ref().unwrap().is::<crate::ez::StreamError>());
+        let report = format!("{:#}", anyhow::Error::new(error));
+        for detail in ["48621", "peer-drained"] {
+            assert_eq!(report.matches(detail).count(), 1, "{report}");
+        }
+    }
+}

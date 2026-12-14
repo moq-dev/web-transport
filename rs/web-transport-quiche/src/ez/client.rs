@@ -163,10 +163,7 @@ impl ClientBuilder {
         let mut remotes = match tokio::net::lookup_host((host, port)).await {
             Ok(remotes) => remotes,
             Err(err) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::HostUnreachable,
-                    err.to_string(),
-                ));
+                return Err(io::Error::new(io::ErrorKind::HostUnreachable, err));
             }
         };
 
@@ -242,7 +239,7 @@ impl ClientBuilder {
 
         let conn = tokio_quiche::quic::connect_with_config(socket, Some(server_name), &params, app)
             .await
-            .map_err(|e| io::Error::other(e.to_string()))?;
+            .map_err(io::Error::other)?;
 
         let conn = Connection::new(conn, driver.clone(), dgram_out.0, dgram_max);
         Ok(Connecting {

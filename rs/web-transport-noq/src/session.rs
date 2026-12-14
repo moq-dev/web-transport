@@ -212,9 +212,10 @@ impl Session {
             }
             Err(cause) => {
                 let err = conn.close_reason().map(Into::into).unwrap_or_else(|| {
-                    SessionError::WebTransportError(WebTransportError::CapsuleError(
-                        cause.to_string(),
-                    ))
+                    SessionError::WebTransportError(WebTransportError::CapsuleError(format!(
+                        "{:#}",
+                        anyhow::Error::new(cause)
+                    )))
                 });
                 if error.set(err).is_err() {
                     return;
