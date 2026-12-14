@@ -10,8 +10,7 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{
-    map_read_error, map_read_exact_error, map_read_to_end_error, map_session_error,
-    WebTransportError,
+    map_read_error, map_read_exact_error, map_read_to_end_error, WebTransportError,
 };
 use crate::ffi::{spawn_abortable, RUNTIME};
 
@@ -31,6 +30,13 @@ impl RecvStream {
             stop_code: Arc::new(AtomicU32::new(0)),
             eof: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Whether an operation, such as a pending read, holds the stream, so
+    /// `stop()` must interrupt it rather than stop the stream itself.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> bool {
+        self.inner.try_lock().is_err()
     }
 
     async fn cancellable<R, F, Fut>(&self, op: F) -> Result<R, WebTransportError>
@@ -157,7 +163,10 @@ impl RecvStream {
     /// ended cleanly.
     pub async fn wait_closed(&self) -> Result<Option<u32>, WebTransportError> {
         self.cancellable(|mut guard| async move {
-            guard.received_reset().await.map_err(map_session_error)
+            guard
+                .received_reset()
+                .await
+                .map_err(|e| map_read_error(e.into()))
         })
         .await
     }

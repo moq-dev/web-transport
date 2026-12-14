@@ -39,37 +39,34 @@ const ABANDONED: usize = 256;
 #[derive(Default)]
 struct FlagWaker {
     woken: AtomicBool,
+    notify: tokio::sync::Notify,
 }
 
 impl FlagWaker {
     fn woken(&self) -> bool {
         self.woken.load(Ordering::SeqCst)
     }
+
+    /// Resolves once the waker has been woken, even if that already happened.
+    async fn wait(&self) {
+        self.notify.notified().await
+    }
 }
 
 impl Wake for FlagWaker {
     fn wake(self: Arc<Self>) {
         self.woken.store(true, Ordering::SeqCst);
+        self.notify.notify_one();
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
         self.woken.store(true, Ordering::SeqCst);
-    }
-}
-
-/// With both crypto features enabled — as `--all-features` does — the crate cannot
-/// pick a provider for us, so the test installs one.
-fn install_crypto_provider() {
-    #[cfg(all(feature = "aws-lc-rs", feature = "ring"))]
-    {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        self.notify.notify_one();
     }
 }
 
 /// A client and server session, already connected.
 async fn pair() -> Result<(web_transport_noq::Session, web_transport_noq::Session)> {
-    install_crypto_provider();
-
     let CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec!["localhost".into(), "127.0.0.1".into()])?;
     let chain = vec![cert.der().clone()];
@@ -214,13 +211,9 @@ async fn a_departing_accepter_does_not_strand_the_others() -> Result<()> {
     send.finish()?;
 
     // Nothing here polls the accept path again: A has to be woken by the arrival.
-    for _ in 0..500 {
-        if a.woken() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(a.woken(), "the remaining accepter was never woken");
+    timeout(Duration::from_secs(10), a.wait())
+        .await
+        .context("the remaining accepter was never woken")?;
 
     client.close(0, b"bye");
     Ok(())

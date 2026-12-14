@@ -162,7 +162,7 @@ const { value: datagram } = await reader.read();
 
 ### Stream errors
 
-A peer's RESET_STREAM errors the reader, and its STOP_SENDING errors the writer, with a `WebTransportError` whose `source` is `"stream"` and whose `streamErrorCode` is the peer's code. A session failure errors its streams with `source: "session"`. Pass a `WebTransportError` to `abort()` or `cancel()` to send a code of your own:
+A peer's RESET_STREAM errors the reader, and its STOP_SENDING rejects `writer.closed` with a `WebTransportError`. Both errors have `source: "stream"` and the peer's `streamErrorCode`, or `null` for an invalid code. A session failure errors its streams with `source: "session"`. Pass a `WebTransportError` to `abort()` or `cancel()` to send a code of your own.
 
 ```ts
 import { WebTransportError } from "@moq/web-transport";
@@ -225,8 +225,8 @@ short-lived test certificate.
 `bun run --cwd js/web-transport build` builds the native module and its JavaScript
 wrapper. Packing or publishing runs `build:js` through `prepack`, so the package
 exports JavaScript and declarations from `dist/` without requiring a TypeScript
-loader in Node. Platform-specific native packages and their release layout are
-unchanged.
+loader in Node. Prebuilt native packages cover the `napi.targets` listed in
+`package.json`; build other targets from source.
 
 ## License
 
@@ -234,7 +234,5 @@ MIT OR Apache-2.0
 
 ## Native crypto
 
-The native Quinn backend uses rind through rind-rustls, with an installed process-wide
-rustls provider taking precedence. Endpoint keys and Retry integrity always use rind.
-Native builds support x86_64, aarch64 and 32-bit ARM, with no runtime CPU check.
-The native dependency graph no longer builds ring or aws-lc-rs.
+The native library follows web-transport-quinn's TLS provider selection and supported
+CPUs; see [its crypto section](https://github.com/moq-dev/web-transport/blob/main/rs/web-transport-quinn/README.md#crypto).

@@ -102,7 +102,7 @@ async fn spawn_server() -> Result<(SocketAddr, mpsc::UnboundedReceiver<u8>)> {
     let (done, finished) = mpsc::unbounded_channel();
 
     tokio::spawn(async move {
-        let request = server.accept().await.context("server accept")?;
+        let request = server.accept().await?.context("server accept")?;
         let session = request.ok().await.context("server session")?;
 
         for _ in 0..STREAMS {

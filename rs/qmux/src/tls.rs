@@ -3,6 +3,7 @@ use tokio::net::{TcpStream, ToSocketAddrs};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::TlsConnector;
 
+use crate::tcp::socket_stats;
 use crate::transport::Stream;
 use crate::{alpn, Config, Error, Session, Version};
 
@@ -10,9 +11,9 @@ use crate::{alpn, Config, Error, Session, Version};
 ///
 /// Each entry's `versions` slice is expanded into the TLS ALPN list as
 /// `{v.prefix()}{alpn}` per version (empty = every QMux draft this crate knows
-/// about). The bare version ALPNs (`qmux-01`, `qmux-00`, `webtransport`) are
-/// appended as well unless [`require_protocol`](Client::require_protocol) is
-/// set, in which case only the prefixed pairs are offered. The peer's chosen
+/// about). The bare version ALPNs ([`ALPNS`](crate::ALPNS)) are appended as
+/// well unless [`require_protocol`](Client::require_protocol) is set, in which
+/// case only the prefixed pairs are offered. The peer's chosen
 /// ALPN determines the QMux wire-format version; the `alpn_protocols` field on
 /// the supplied `rustls::ClientConfig` is ignored and rebuilt from the entries.
 #[derive(Clone)]
@@ -38,6 +39,8 @@ impl Client {
     ///
     /// Pass `&[v]` to pin to one version, `&[v1, v2]` to enumerate, or `&[]`
     /// to expand to every QMux draft this crate knows about.
+    /// Listing `Version::WebTransport`, which has no prefixed form, fails the
+    /// handshake with [`Error::InvalidProtocol`].
     pub fn with_protocol(mut self, alpn: &str, versions: &[Version]) -> Self {
         self.protocols.push((alpn.to_string(), versions.to_vec()));
         self
@@ -57,7 +60,7 @@ impl Client {
     }
 
     /// Offer only the prefixed `(alpn, version)` pairs, suppressing the bare
-    /// version ALPNs (`qmux-01`, `qmux-00`, `webtransport`) offered by default.
+    /// version ALPNs ([`ALPNS`](crate::ALPNS)) offered by default.
     pub fn require_protocol(mut self) -> Self {
         self.require_protocol = true;
         self
@@ -77,6 +80,12 @@ impl Client {
         addr: impl ToSocketAddrs,
         server_name: &str,
     ) -> Result<Session, Error> {
+        let entries = self
+            .protocols
+            .iter()
+            .map(|(a, vs)| (a.as_str(), vs.as_slice()));
+        let prefixed = alpn::build(entries, self.require_protocol)?;
+
         let stream = TcpStream::connect(&addr).await?;
         // Read the socket's stats handle before TLS takes ownership; the kernel's
         // view of the TCP connection is the same either side of the encryption.
@@ -85,12 +94,6 @@ impl Client {
         let server_name = rustls::pki_types::ServerName::try_from(server_name)
             .map_err(|_| Error::InvalidServerName)?
             .to_owned();
-
-        let entries = self
-            .protocols
-            .iter()
-            .map(|(a, vs)| (a.as_str(), vs.as_slice()));
-        let prefixed = alpn::build(entries, self.require_protocol);
 
         let mut config = (*self.config).clone();
         config.alpn_protocols = prefixed.iter().map(|s| s.as_bytes().to_vec()).collect();
@@ -181,20 +184,5 @@ impl Server {
         }
         // `accept` awaits the peer's transport parameters so `protocol()` is resolved.
         Session::accept(transport, session_config).await
-    }
-}
-
-/// The kernel's view of `stream`, when this platform exposes one.
-fn socket_stats(stream: &TcpStream) -> Option<crate::SharedSocketStats> {
-    #[cfg(unix)]
-    {
-        crate::TcpStats::new(stream)
-            .ok()
-            .map(|s| std::sync::Arc::new(s) as crate::SharedSocketStats)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = stream;
-        None
     }
 }

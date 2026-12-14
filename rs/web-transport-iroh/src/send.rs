@@ -8,7 +8,7 @@ use bytes::{Buf, Bytes};
 use iroh::endpoint;
 
 use crate::{
-    ClosedStream, SessionError, WriteError,
+    ClosedStream, StoppedError, WriteError,
     error::{decode_stream_code, encode_stream_code},
 };
 
@@ -47,15 +47,18 @@ impl SendStream {
         self.stream.reset(code).map_err(Into::into)
     }
 
-    /// Wait until the stream has been stopped and return the error code. See [`iroh::endpoint::SendStream::stopped`].
+    /// Return the peer's stop code, or `None` when the stream finishes without a stop.
     ///
-    /// Unlike Quinn, this returns None if the code is not a valid WebTransport error code.
-    /// Also unlike Quinn, this returns a SessionError, not a StoppedError, because 0-RTT is not supported.
-    pub async fn stopped(&mut self) -> Result<Option<u32>, SessionError> {
+    /// An undecodable code returns [`StoppedError::InvalidCode`].
+    pub async fn stopped(&mut self) -> Result<Option<u32>, StoppedError> {
         match self.stream.stopped().await {
-            Ok(Some(code)) => Ok(decode_stream_code(code, self.raw)),
+            Ok(Some(code)) => decode_stream_code(code, self.raw)
+                .map(Some)
+                .ok_or(StoppedError::InvalidCode(code)),
             Ok(None) => Ok(None),
-            Err(endpoint::StoppedError::ConnectionLost(e)) => Err(e.into()),
+            Err(endpoint::StoppedError::ConnectionLost(e)) => {
+                Err(crate::SessionError::from(e).into())
+            }
             Err(endpoint::StoppedError::ZeroRttRejected) => {
                 unreachable!("0-RTT not supported")
             }

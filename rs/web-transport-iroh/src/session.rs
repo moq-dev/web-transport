@@ -372,8 +372,7 @@ struct H3SessionState {
     header_datagram: Vec<u8>,
 
     // Keep a reference to the settings and connect stream to avoid closing them until dropped.
-    #[allow(unused)]
-    settings: Arc<Settings>,
+    _settings: Arc<Settings>,
     // The accept logic is stateful, so use an Arc<Mutex> to share it.
     accept: Arc<Mutex<H3SessionAccept>>,
 
@@ -425,7 +424,7 @@ impl H3SessionState {
             header_uni,
             header_bi,
             header_datagram,
-            settings: Arc::new(settings),
+            _settings: Arc::new(settings),
             accept: Arc::new(Mutex::new(accept)),
             peer_close,
             request: connect.request.clone(),
@@ -959,6 +958,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn peer_stream_codes() {
+        let (session, peer, _connect, _settings, _endpoints) = http3_pair().await;
+        stream_codes::check(&session, &peer).await;
+        let (client, peer, _endpoints) = pair().await;
+        stream_codes::check_raw(&Session::raw(client), &peer).await;
+    }
+
+    #[tokio::test]
     async fn receive_drop_uses_the_session_code_space() {
         for raw in [false, true] {
             let (client, peer, _endpoints) = pair().await;
@@ -1053,3 +1060,7 @@ mod tests {
         assert_eq!(Session::raw(server).max_datagram_size(), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/stream_codes.rs"]
+mod stream_codes;

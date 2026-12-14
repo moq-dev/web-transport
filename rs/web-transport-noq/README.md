@@ -23,6 +23,9 @@ QUIC streams are ordered, reliable, flow-controlled, and optionally bidirectiona
 Both endpoints can create and close streams (including an error code) with no overhead.
 You can think of them as TCP connections, but shared over a single QUIC connection.
 
+See [stream closure](../web-transport-trait/README.md#stream-closure) for the
+results of `stopped()`, `received_reset()` and the stream traits' `closed()`.
+
 ## Datagrams
 
 QUIC datagrams are unordered, unreliable, and not flow-controlled.
@@ -53,20 +56,77 @@ not [initialized the verifier](https://github.com/rustls/rustls-platform-verifie
 error when it cannot, such as before the `Application` exists or when no `jni` 0.22
 `JavaVM` is registered in the process. The application must bundle the verifier's
 Kotlin component either way. This crate leaves noq's `platform-verifier` feature
-off; enable it on your own `noq` dependency to use
-`noq::ClientConfig::try_with_platform_verifier`.
+off. `noq::ClientConfig::try_with_platform_verifier` also needs Noq's ring or
+aws-lc-rs feature; without them, build the verifier on this crate's provider as
+the manual setup below shows.
 
 For an existing `noq::ClientConfig`, `Client::new(endpoint, config)` keeps
 the caller's endpoint and address handling. Set its ALPN to `h3`.
 
 See the [examples](examples) for certificate setup and server construction.
 
+## Crypto and migration
+
+TLS uses the process-wide rustls provider if one is installed, otherwise
+[rind-rustls](https://github.com/kixel-ai/rind/tree/main/rind-rustls). Stateless
+resets and handshake tokens always use rind. The normal and build
+dependency graph contains no ring or aws-lc-rs; aws-lc-rs is a development dependency for
+interop tests. The `ring` and `aws-lc-rs` crate features have been removed.
+
+rind supports x86_64, aarch64 and 32-bit ARM, with no runtime CPU check.
+`Client::default()` unwraps `with_system_roots()` and panics when it fails, such as
+on a host with no CA certificates; use `ClientBuilder::new().with_system_roots()` to
+handle the error.
+
+Manually configured endpoints keep Noq's `crypto::rustls` types, including
+`QuicClientConfig::try_from` and `HandshakeData`. The provider must include
+TLS13_AES_128_GCM_SHA256, which QUIC requires for initial packets. Use
+`crypto::server_config(Arc::new(crypto))?` instead of `noq::ServerConfig::with_crypto`,
+and `noq::Endpoint::new` with `crypto::endpoint_config()?` instead of
+`Endpoint::client` or `Endpoint::server`. Those Noq convenience methods, and
+`EndpointConfig::default`, require Noq's ring or aws-lc-rs feature.
+`crypto::sha256()` now returns a `Result`.
+
+```rust,no_run
+# #[tokio::main]
+# async fn main() -> Result<(), Box<dyn std::error::Error>> {
+use std::sync::Arc;
+use web_transport_noq::{crypto, noq};
+
+let provider = crypto::default_provider();
+let verifier = rustls_platform_verifier::Verifier::new(provider.clone())?;
+
+let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+    .with_protocol_versions(&[&rustls::version::TLS13])?
+    .dangerous()
+    .with_custom_certificate_verifier(Arc::new(verifier))
+    .with_no_client_auth();
+tls.alpn_protocols = vec![web_transport_noq::ALPN.as_bytes().to_vec()];
+let tls = noq::crypto::rustls::QuicClientConfig::try_from(tls)?;
+let endpoint = noq::Endpoint::new(
+    crypto::endpoint_config()?,
+    None,
+    std::net::UdpSocket::bind("0.0.0.0:0")?,
+    Arc::new(noq::TokioRuntime),
+)?;
+let client = web_transport_noq::Client::new(endpoint, noq::ClientConfig::new(Arc::new(tls)));
+# Ok(())
+# }
+```
+
+On Android, initialize rustls-platform-verifier before a manually configured
+client's first handshake; unlike `with_system_roots()`, this path does not check it.
+
+`crypto::ResetKey` and `crypto::TokenKey` accept persistent secrets, each with at
+least 32 bytes of entropy, for endpoints whose reset and Retry tokens must survive
+restarts: pass them to `EndpointConfig::new` and `ServerConfig::new`.
+
 ## API
 The `web-transport-noq` API is almost identical to the Noq API, except that [Connection](https://docs.rs/noq/latest/noq/struct.Connection.html) is called [Session](https://docs.rs/web-transport-noq/latest/web_transport_noq/struct.Session.html).
 
 When possible, `Deref` is used to expose the underlying Noq API.
 However some of the API is wrapped or unavailable due to WebTransport limitations.
-- Stream IDs are not available.
+- Streams expose the underlying QUIC stream ID through `quic_id()`; its index need not be consecutive, since HTTP/3 and other sessions share the connection.
 - Error codes are not full VarInts (62-bits) and significantly smaller.
 
 A clean FIN on the HTTP/3 CONNECT stream without a close capsule reports
@@ -105,6 +165,4 @@ Inspect successful headers with `Session::response()`. A rejected CONNECT
 is a structured `ConnectError::ErrorStatus(Box<ConnectResponse>)` error; inspect
 `response.status` and `response.headers.get_all(name)`. The response stays inside
 the backend's `ClientError`, with no string conversion needed. Raw QUIC has no
-CONNECT response. See the protocol crate's migration notes for the breaking
-error payload change and replacement of `ConnectResponse::OK` with
-`ConnectResponse::default()`.
+CONNECT response.

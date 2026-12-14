@@ -355,3 +355,106 @@ async fn closing_unused_client_prevents_first_bind() {
         assert!(client.connect(url.into()).await.is_err());
     }
 }
+
+// Python can only see its own task parked, not whether the spawned native read
+// holds the stream yet; this pins `stop()` against a read that does.
+#[tokio::test]
+async fn stop_interrupts_a_read_in_flight() {
+    let (chain, key) = self_signed_cert();
+    let cert_hash = sha256(&chain[0]);
+    let server = Server::new(ServerConfig {
+        certificate_chain: chain,
+        private_key: key,
+        bind: "127.0.0.1:0".to_string(),
+        congestion_control: CongestionControl::Default,
+        max_idle_timeout_secs: Some(10.0),
+        keep_alive_interval_secs: None,
+    })
+    .expect("server");
+    let addr = server.local_addr();
+
+    let server_task = tokio::spawn({
+        let server = server.clone();
+        async move {
+            let req = server.accept().await.expect("accept");
+            let session = req.accept().await.expect("ok");
+            let stream = session.accept_bi().await.expect("accept_bi");
+            stream.send.wait_closed().await.expect("wait_closed")
+        }
+    });
+
+    let client = Client::new(client_config_for(cert_hash)).expect("client");
+    let session = tokio::time::timeout(
+        TIMEOUT,
+        client.connect(format!("https://{}:{}", addr.host, addr.port)),
+    )
+    .await
+    .expect("connect timeout")
+    .expect("connect");
+    let stream = session.open_bi().await.expect("open_bi");
+    let recv = stream.recv.clone();
+
+    let read = tokio::spawn({
+        let recv = recv.clone();
+        async move { recv.read(1).await }
+    });
+    // The read runs on the FFI runtime, so there is no event to await here. It
+    // is the only operation on the stream, so the stream is held by it.
+    tokio::time::timeout(TIMEOUT, async {
+        while !recv.held() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("read never took the stream");
+
+    recv.stop(42).expect("stop");
+    let result = tokio::time::timeout(TIMEOUT, read)
+        .await
+        .expect("read not interrupted")
+        .expect("read task");
+    assert!(
+        matches!(result, Err(WebTransportError::StreamClosedLocally)),
+        "{result:?}"
+    );
+
+    let code = tokio::time::timeout(TIMEOUT, server_task)
+        .await
+        .expect("STOP_SENDING never arrived")
+        .expect("server task");
+    assert_eq!(code, Some(42));
+
+    session.close(0, String::new());
+}
+
+#[tokio::test]
+async fn invalid_stream_codes_fail_wait_closed() {
+    use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+
+    let (chain, key) = self_signed_cert();
+    let client = Client::new(client_config_for(sha256(&chain[0]))).unwrap();
+    let mut server = web_transport_quinn::ServerBuilder::new()
+        .with_addr("127.0.0.1:0".parse().unwrap())
+        .with_certificate(
+            chain.into_iter().map(CertificateDer::from).collect(),
+            PrivatePkcs8KeyDer::from(key).into(),
+        )
+        .unwrap();
+    let url = format!("https://{}/", server.local_addr().unwrap());
+    let (session, peer) = tokio::join!(client.connect(url), async {
+        server.accept().await.unwrap().ok().await.unwrap()
+    });
+    let session = session.unwrap();
+    let stream = session.open_bi().await.unwrap();
+    let (mut send, mut recv) = quinn::Connection::accept_bi(&peer).await.unwrap();
+    recv.stop(0x10cu32.into()).unwrap();
+    send.reset(0x21u32.into()).unwrap();
+    assert!(matches!(
+        stream.send.wait_closed().await,
+        Err(WebTransportError::Protocol(_))
+    ));
+    let (first, second) = tokio::join!(stream.recv.wait_closed(), stream.recv.wait_closed());
+    for result in [first, second] {
+        assert!(matches!(result, Err(WebTransportError::Protocol(_))));
+    }
+}

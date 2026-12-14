@@ -9,40 +9,32 @@ export RUST_LOG := "debug"
 default:
   just --list
 
-# Install any required dependencies.
-setup:
-	# Install cargo-binstall for faster tool installation.
-	cargo install cargo-binstall
-	just setup-tools
-
-# A separate entrypoint for CI.
-setup-tools:
-	cargo binstall -y cargo-edit cargo-hack cargo-shear cargo-sort cargo-upgrades wasm-bindgen-cli
-
 # Run the CI checks
-check:
+check: lint check-static
+
+# Lint every Rust target, natively and for WASM. `just ci` lints during its test build instead.
+lint:
+	cargo clippy --workspace --all-targets --all-features -- -D warnings
+	cargo clippy --target wasm32-unknown-unknown -p web-transport --all-targets --all-features -- -D warnings
+	cargo clippy --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features -- -D warnings
+
+# The checks other than clippy.
+[private]
+check-static:
 	quest check
 
-	cargo check --workspace --all-targets --all-features
-	cargo clippy --workspace --all-targets --all-features -- -D warnings
+	# Local Markdown links and anchors must resolve; quest check covers quest/.
+	# Absolute links into this repository's main branch, which published READMEs need, are checked against the checkout.
+	git ls-files -z '*.md' ':!:quest/' | xargs -0 lychee --offline --include-fragments --no-progress --remap '^https://github\.com/moq-dev/web-transport/(blob|tree)/main/ file://{{ justfile_directory() }}/'
+
+	# Make sure the formatting is correct.
+	cargo fmt --all --check
 
 	# Rustdoc warnings fail the build. Setting RUSTDOCFLAGS replaces build.rustdocflags
 	# from .cargo/config.toml, so the wasm cfg is repeated here.
 	RUSTDOCFLAGS="--cfg=web_sys_unstable_apis -D warnings" cargo doc --workspace --no-deps --all-features
 
-	# Do the same but explicitly use the WASM target.
-	cargo check --target wasm32-unknown-unknown -p web-transport --all-targets --all-features
-	cargo check --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features
-	cargo clippy --target wasm32-unknown-unknown -p web-transport --all-targets --all-features -- -D warnings
-	cargo clippy --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features -- -D warnings
-
-	# Make sure the formatting is correct.
-	cargo fmt --all --check
-
 	# requires: cargo install cargo-hack
-	cargo hack check --feature-powerset --workspace --keep-going --exclude web-transport-node
-	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport --keep-going
-	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport-wasm --keep-going
 	# Each package's examples and tests on their own, so workspace feature unification
 	# cannot hide a feature a single package forgets to enable.
 	cargo hack check --workspace --all-targets --keep-going
@@ -58,8 +50,22 @@ check:
 	bun run check
 	bun run --filter '*' check
 
+# Check every feature combination; slow, so the nightly workflow runs it instead of `just check`.
+check-powerset:
+	# requires: cargo install cargo-hack
+	cargo hack check --feature-powerset --workspace --keep-going --exclude web-transport-node --exclude web-transport-iroh
+	# Iroh's features only forward to iroh and gate no code here, so its powerset
+	# (36 runs) would test iroh's feature combinations rather than ours. Move it
+	# back into the powerset if it gains `cfg(feature)` code.
+	cargo hack check --each-feature -p web-transport-iroh --keep-going
+	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport --keep-going
+	cargo hack check --feature-powerset --target wasm32-unknown-unknown -p web-transport-wasm --keep-going
+
 # Run any CI tests
-test:
+test: test-rust test-js
+
+[private]
+test-rust:
 	cargo test --workspace --all-targets --all-features
 	cargo test --target wasm32-unknown-unknown -p web-transport --all-targets --all-features
 	cargo test --target wasm32-unknown-unknown -p web-transport-wasm --all-targets --all-features
@@ -70,8 +76,13 @@ test:
 	cargo test --target wasm32-unknown-unknown -p web-transport --doc --all-features
 	cargo test --target wasm32-unknown-unknown -p web-transport-wasm --doc --all-features
 
+[private]
+test-js:
+	# `check` installs too, but the tests also run on their own.
+	bun install
 	bun run --cwd js/qmux test
 	bun run --cwd js/qmux test:interop
+	bun run --cwd js/web-socket-stream test
 
 	# The Node polyfill's tests load its native module.
 	bun run --cwd js/web-transport build
@@ -79,7 +90,11 @@ test:
 
 # Run the checks and tests before pushing, then fail if the regenerated Node loader differs from HEAD.
 # Leaves out the Kotlin, Python, Swift, Node-runtime, and browser tests: they need a JVM, a wheel build, macOS, or Chromium.
-ci: check test
+# Clippy wraps the Rust test build of workspace crates, linting and compiling each in one pass instead of
+# running `just lint` first; build.warnings=deny fails it on any warning, like `-D warnings`.
+ci: check-static
+	RUSTC_WORKSPACE_WRAPPER=clippy-driver CARGO_BUILD_WARNINGS=deny just test-rust
+	just test-js
 	git diff --exit-code HEAD -- js/web-transport/napi.cjs js/web-transport/napi.d.cts
 
 # Automatically fix some issues.
@@ -117,14 +132,6 @@ harness-build:
 # Execute every harness result row in Chromium; environment failures are errors.
 test-browser: harness-build
 	bun run test:browser
-
-# Build the FFI staticlib/cdylib for the host and generate language bindings.
-build-ffi:
-	./rs/web-transport-ffi/build.sh --bindings-only --output rs/web-transport-ffi/dist
-
-# Build the FFI crate for a single target (use `just build-ffi-target aarch64-apple-darwin`).
-build-ffi-target target:
-	./rs/web-transport-ffi/build.sh --target {{target}} --output rs/web-transport-ffi/dist
 
 # Build and exercise generated Swift bindings against the native macOS host library.
 test-swift:
@@ -186,10 +193,3 @@ clean:
 		echo "==> cleaning ${wt}"
 		(cd "$wt" && just clean) || echo "    (skipped: just clean failed in ${wt})"
 	done
-
-# Upgrade any tooling
-upgrade:
-	rustup upgrade
-
-	# Requires: cargo install cargo-upgrades cargo-edit
-	cargo upgrade

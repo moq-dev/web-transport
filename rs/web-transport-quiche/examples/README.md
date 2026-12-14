@@ -1,15 +1,14 @@
-# Example
+# Examples
+
+## Echo
 
 A simple [server](echo-server.rs) and [client](echo-client.rs).
+The example client has no option to trust a certificate, so it disables verification.
 
-QUIC requires TLS, which makes the initial setup a bit more involved.
-However, quiche doesn't support client certificates, so we have to disable verification anyway.
+QUIC requires TLS, so first generate a short-lived certificate. From the repository root:
 
-# Commands
-- cd `web-transport-quiche`
--   Generate a certificate: `../dev/setup`
--   Run the Rust server: `cargo run --example echo-server -- --tls-cert ../dev/localhost.crt --tls-key ../dev/localhost.key`
--   Run the Rust client: `cargo run --example echo-client -- --tls-disable-verify`
--   Run a Web client: `cd ../web-demo; npm install; npx parcel serve client.html --open`
+-   Generate a certificate: `dev/setup`
+-   Run the Rust server: `cargo run -p web-transport-quiche --example echo-server -- --tls-cert dev/localhost.crt --tls-key dev/localhost.key`
+-   Run the Rust client: `cargo run -p web-transport-quiche --example echo-client -- --tls-disable-verify`
 
-If you get a certificate error with the web client, try deleting `.parcel-cache`.
+Rerun `dev/setup` once the certificate expires after 10 days.

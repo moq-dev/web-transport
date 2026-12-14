@@ -45,10 +45,10 @@ tracing = "0.1"
 # Trusted until the platform verifier is initialized.
 webpki-roots = "1"
 
-[build-dependencies]
-uniffi = { version = "0.32", features = ["build"] }
-
 [dev-dependencies]
 rcgen = "0.14"
 sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

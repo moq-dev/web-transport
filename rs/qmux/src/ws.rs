@@ -167,9 +167,9 @@ where
 /// version, in order; an empty `versions` slice expands to every QMux draft
 /// this crate knows about. Add multiple entries to negotiate across drafts in
 /// a single handshake; the wire-format version comes from the negotiated
-/// subprotocol. By default the bare version ALPNs (`qmux-01`, `qmux-00`,
-/// `webtransport`) are also offered for peers that don't pin an app protocol;
-/// call [`Client::require_protocol`] to offer only the configured pairs.
+/// subprotocol. By default the bare version ALPNs ([`ALPNS`](crate::ALPNS))
+/// are also offered for peers that don't pin an app protocol; call
+/// [`Client::require_protocol`] to offer only the configured pairs.
 #[derive(Default, Clone)]
 pub struct Client {
     protocols: Vec<(String, Vec<Version>)>,
@@ -190,6 +190,8 @@ impl Client {
     ///
     /// Pass `&[v]` to pin to one version, `&[v1, v2]` to enumerate, or `&[]`
     /// to let the polyfill expand to every QMux draft it knows about.
+    /// Listing `Version::WebTransport`, which has no prefixed form, fails the
+    /// handshake with [`Error::InvalidProtocol`].
     pub fn with_protocol(mut self, alpn: &str, versions: &[Version]) -> Self {
         self.protocols.push((alpn.to_string(), versions.to_vec()));
         self
@@ -209,9 +211,9 @@ impl Client {
     }
 
     /// Offer only the prefixed `(alpn, version)` pairs, suppressing the bare
-    /// version ALPNs (`qmux-01`, `qmux-00`, `webtransport`) that are offered by
-    /// default. Use this when the peer must commit to one of the application
-    /// protocols you've configured.
+    /// version ALPNs ([`ALPNS`](crate::ALPNS)) that are offered by default.
+    /// Use this when the peer must commit to one of the application protocols
+    /// you've configured.
     pub fn require_protocol(mut self) -> Self {
         self.require_protocol = true;
         self
@@ -275,7 +277,7 @@ impl Client {
             .protocols
             .iter()
             .map(|(a, vs)| (a.as_str(), vs.as_slice()));
-        let protocol_value = alpn::build(entries, self.require_protocol).join(", ");
+        let protocol_value = alpn::build(entries, self.require_protocol)?.join(", ");
 
         request.headers_mut().insert(
             http::header::SEC_WEBSOCKET_PROTOCOL,
@@ -339,10 +341,10 @@ impl Client {
 /// ride on. The handshake callback matches each `{v.prefix()}{alpn}`
 /// permutation against the client's offered `Sec-WebSocket-Protocol` in
 /// declaration order. An empty `versions` slice expands to every QMux draft
-/// this crate knows about. By default bare version ALPNs (`qmux-01`,
-/// `qmux-00`, `webtransport`) are also accepted for peers that don't pin an
-/// app protocol; call [`Server::require_protocol`] to accept only the
-/// configured pairs.
+/// this crate knows about. By default bare version ALPNs
+/// ([`ALPNS`](crate::ALPNS)) are also accepted for peers that don't pin an app
+/// protocol; call [`Server::require_protocol`] to accept only the configured
+/// pairs.
 #[derive(Default, Clone)]
 pub struct Server {
     protocols: Vec<(String, Vec<Version>)>,
@@ -361,6 +363,8 @@ impl Server {
     ///
     /// Pass `&[v]` to support one version, `&[v1, v2]` to enumerate, or `&[]`
     /// to accept every QMux draft this crate knows about.
+    /// Listing `Version::WebTransport`, which has no prefixed form, fails the
+    /// handshake with [`Error::InvalidProtocol`].
     pub fn with_protocol(mut self, alpn: &str, versions: &[Version]) -> Self {
         self.protocols.push((alpn.to_string(), versions.to_vec()));
         self
@@ -380,9 +384,9 @@ impl Server {
     }
 
     /// Accept only the configured prefixed pairs, rejecting clients that offer
-    /// just a bare version ALPN (`qmux-01`, `qmux-00`, `webtransport`) with no
-    /// application protocol. By default those bare ALPNs are accepted, yielding
-    /// a session with `Config::protocol == None` and the wire-format version
+    /// just a bare version ALPN ([`ALPNS`](crate::ALPNS)) with no application
+    /// protocol. By default those bare ALPNs are accepted, yielding a session
+    /// with `Config::protocol == None` and the wire-format version
     /// implied by the ALPN.
     pub fn require_protocol(mut self) -> Self {
         self.require_protocol = true;
@@ -440,10 +444,13 @@ impl Server {
 
         let negotiated = Arc::new(Mutex::new(None::<(Version, Option<String>)>));
         let negotiated_clone = negotiated.clone();
-        let supported = self.protocols.clone();
-        let require_protocol = self.require_protocol;
+        // The same list a client would offer, in our preference order.
+        let entries = self
+            .protocols
+            .iter()
+            .map(|(a, vs)| (a.as_str(), vs.as_slice()));
+        let supported = alpn::build(entries, self.require_protocol)?;
 
-        #[allow(clippy::result_large_err)]
         let callback = move |req: &server::Request,
                              mut response: server::Response|
               -> Result<server::Response, server::ErrorResponse> {
@@ -457,40 +464,16 @@ impl Server {
                 .filter(|p| !p.is_empty())
                 .collect();
 
-            // Iterate supported entries in preference order; for each, expand
-            // the listed versions (empty = every supported QMux draft) and pick
-            // the first `{prefix}{alpn}` permutation the client offered.
-            for (alpn, versions) in &supported {
-                for &version in alpn::expand_versions(versions) {
-                    let wire = format!("{}{}", version.prefix(), alpn);
-                    if header_protocols.iter().any(|p| *p == wire) {
-                        response.headers_mut().insert(
-                            http::header::SEC_WEBSOCKET_PROTOCOL,
-                            http::HeaderValue::from_str(&wire).unwrap(),
-                        );
-                        *negotiated_clone.lock().unwrap() = Some((version, Some(alpn.clone())));
-                        return Ok(response);
-                    }
-                }
-            }
-
-            // Default fallback: accept bare version ALPNs (qmux-01, qmux-00,
-            // webtransport) for clients that didn't request an app protocol,
-            // unless require_protocol was set. The session ends up with
-            // `protocol = None` and the wire-format version implied by
-            // whichever bare ALPN won.
-            if !require_protocol {
-                for &version in alpn::BARE_ALPNS {
-                    let bare = version.alpn();
-                    if header_protocols.contains(&bare) {
-                        response.headers_mut().insert(
-                            http::header::SEC_WEBSOCKET_PROTOCOL,
-                            http::HeaderValue::from_str(bare).unwrap(),
-                        );
-                        *negotiated_clone.lock().unwrap() = Some((version, None));
-                        return Ok(response);
-                    }
-                }
+            if let Some(wire) = supported
+                .iter()
+                .find(|wire| header_protocols.contains(&wire.as_str()))
+            {
+                response.headers_mut().insert(
+                    http::header::SEC_WEBSOCKET_PROTOCOL,
+                    http::HeaderValue::from_str(wire).unwrap(),
+                );
+                *negotiated_clone.lock().unwrap() = Some(alpn::parse(Some(wire)));
+                return Ok(response);
             }
 
             Err(http::Response::builder()
@@ -604,7 +587,6 @@ mod record_size_tests {
             }
             let accept = async {
                 let (socket, _) = listener.accept().await.unwrap();
-                #[allow(clippy::result_large_err)]
                 let callback =
                     |_: &tungstenite::handshake::server::Request,
                      mut response: tungstenite::handshake::server::Response| {
@@ -835,6 +817,24 @@ mod tests {
 
     const DEADLINE: Duration = Duration::from_secs(5);
 
+    // The legacy format has no `webtransport.{alpn}` form, so listing it is a
+    // configuration error, refused before any handshake I/O.
+    #[tokio::test]
+    async fn webtransport_in_an_entry_is_rejected() {
+        let (_, socket) = tokio::io::duplex(64);
+        let server = Server::new().with_protocol("test", &[Version::WebTransport]);
+        let Err(err) = server.accept(socket).await else {
+            panic!("accepted a webtransport pair");
+        };
+        assert!(matches!(err, Error::InvalidProtocol(wire) if wire == "webtransport.test"));
+
+        let client = Client::new().with_protocol("test", &[Version::WebTransport]);
+        let Err(err) = client.connect("ws://127.0.0.1:9").await else {
+            panic!("connected with a webtransport pair");
+        };
+        assert!(matches!(err, Error::InvalidProtocol(wire) if wire == "webtransport.test"));
+    }
+
     trait Peer:
         Stream<Item = Result<tungstenite::Message, tungstenite::Error>>
         + Sink<tungstenite::Message, Error = tungstenite::Error>
@@ -876,7 +876,6 @@ mod tests {
             let url = format!("ws://{}", listener.local_addr().unwrap());
             let server = async {
                 let (socket, _) = listener.accept().await.unwrap();
-                #[allow(clippy::result_large_err)]
                 let callback =
                     move |request: &tungstenite::handshake::server::Request,
                      mut response: tungstenite::handshake::server::Response| {

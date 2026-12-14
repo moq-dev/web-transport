@@ -93,6 +93,50 @@ pub enum WebTransportError {
     WriteError(#[error(source, from, std_err)] endpoint::WriteError),
 }
 
+/// An error waiting for [`crate::SendStream::stopped`].
+#[stack_error(derive, from_sources)]
+#[derive(Clone)]
+pub enum StoppedError {
+    /// The session ended while waiting for the stream.
+    #[error("session error")]
+    SessionError(#[error(source, from)] SessionError),
+
+    /// The peer's STOP_SENDING code cannot represent an application error.
+    #[error("invalid STOP_SENDING: {_0}")]
+    InvalidCode(endpoint::VarInt),
+}
+
+impl From<StoppedError> for WriteError {
+    fn from(err: StoppedError) -> Self {
+        match err {
+            StoppedError::SessionError(err) => Self::SessionError(err),
+            StoppedError::InvalidCode(code) => Self::InvalidStopped(code),
+        }
+    }
+}
+
+/// An error waiting for [`crate::RecvStream::received_reset`].
+#[stack_error(derive, from_sources)]
+#[derive(Clone)]
+pub enum ResetError {
+    /// The session ended while waiting for the stream.
+    #[error("session error")]
+    SessionError(#[error(source, from)] SessionError),
+
+    /// The peer's RESET_STREAM code cannot represent an application error.
+    #[error("invalid RESET_STREAM: {_0}")]
+    InvalidCode(endpoint::VarInt),
+}
+
+impl From<ResetError> for ReadError {
+    fn from(err: ResetError) -> Self {
+        match err {
+            ResetError::SessionError(err) => Self::SessionError(err),
+            ResetError::InvalidCode(code) => Self::InvalidReset(code),
+        }
+    }
+}
+
 /// An error when writing to [`crate::SendStream`]. Similar to [`iroh::endpoint::WriteError`].
 #[stack_error(derive, from_sources)]
 #[derive(Clone)]

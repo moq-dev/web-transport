@@ -283,8 +283,8 @@ export interface SessionOptions extends WebTransportOptions {
 
 	/** Require the peer to negotiate one of the app protocols in `protocols`.
 	 *
-	 * When `false` (the default), the bare version ALPNs `qmux-01`,
-	 * `qmux-00`, and `webtransport` (no application protocol attached) are
+	 * When `false` (the default), the bare version ALPNs (each supported QMux
+	 * draft and `webtransport`, with no application protocol attached) are
 	 * also offered, so a peer that only knows a wire-format version can still
 	 * connect. That covers a relay speaking the legacy `webtransport` format,
 	 * or one that negotiates the app protocol at a higher layer (e.g. moq's
@@ -351,18 +351,6 @@ function toWebSocketStream(socket: WebSocketLike | WebSocketStreamLike, highWate
 	return "opened" in socket ? socket : WebSocketStream.adopt(socket, { highWaterMark });
 }
 
-/** Get the subprotocol prefix for a QMux wire-format version. */
-function versionPrefix(version: Version): string {
-	switch (version) {
-		case "qmux-02":
-			return "qmux-02.";
-		case "qmux-01":
-			return "qmux-01.";
-		case "qmux-00":
-			return "qmux-00.";
-	}
-}
-
 /** QMux versions recognized as prefixed ALPNs, newest first. */
 const QMUX_VERSIONS = ["qmux-02", "qmux-01", "qmux-00"] as const satisfies readonly Version[];
 
@@ -394,9 +382,8 @@ const BARE_ALPNS = ["qmux-02", "qmux-01", "qmux-00", "webtransport"] as const;
  * emits one pair; an array emits one pair per element; `null` emits one
  * pair per [[QMUX_VERSIONS]] entry. Entries already in `{qmux-VV}.{alpn}`
  * pair form pass through. Unless `requireProtocol` is true, the bare version
- * ALPNs (`qmux-01`, `qmux-00`, `webtransport`) are appended after the
- * prefixed pairs so a peer that doesn't pin an app protocol can still
- * negotiate a wire format.
+ * ALPNs ([[BARE_ALPNS]]) are appended after the prefixed pairs so a peer
+ * that doesn't pin an app protocol can still negotiate a wire format.
  *
  * Throws if any bare entry has no matching `versions` mapping.
  */
@@ -407,7 +394,7 @@ export function resolveSubprotocols(
 ): string[] {
 	const out: string[] = [];
 	for (const entry of protocols) {
-		const known = QMUX_VERSIONS.find((v) => entry.startsWith(versionPrefix(v)));
+		const known = QMUX_VERSIONS.find((v) => entry.startsWith(`${v}.`));
 		if (known !== undefined) {
 			out.push(entry);
 			continue;
@@ -420,7 +407,7 @@ export function resolveSubprotocols(
 		const value = versions[entry];
 		const expanded: readonly Version[] = value === null ? QMUX_VERSIONS : Array.isArray(value) ? value : [value];
 		for (const v of expanded) {
-			out.push(`${versionPrefix(v)}${entry}`);
+			out.push(`${v}.${entry}`);
 		}
 	}
 	if (!requireProtocol) {
@@ -477,7 +464,7 @@ export function selectSubprotocol(
 /** Pick the QMux wire-format version from a negotiated subprotocol. */
 function detectVersion(negotiated: string): WireFormat {
 	for (const v of QMUX_VERSIONS) {
-		if (negotiated === v || negotiated.startsWith(versionPrefix(v))) {
+		if (negotiated === v || negotiated.startsWith(`${v}.`)) {
 			return v;
 		}
 	}
@@ -494,7 +481,7 @@ function detectVersion(negotiated: string): WireFormat {
 function parseProtocol(raw: string, version: WireFormat): string {
 	if (raw === "" || version === "webtransport") return "";
 	if (raw === version) return "";
-	const prefix = versionPrefix(version);
+	const prefix = `${version}.`;
 	return raw.startsWith(prefix) ? raw.slice(prefix.length) : "";
 }
 

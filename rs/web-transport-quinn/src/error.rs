@@ -105,7 +105,8 @@ impl CloseReason {
         self.reason.set(err)
     }
 
-    pub(crate) fn map(&self, err: SessionError) -> SessionError {
+    pub(crate) fn map(&self, err: impl Into<SessionError>) -> SessionError {
+        let err = err.into();
         if !matches!(
             &err,
             SessionError::ConnectionError(_)
@@ -179,6 +180,48 @@ pub enum WebTransportError {
     /// The session's HTTP/3 capsule stream was malformed or interrupted, with a diagnostic message.
     #[error("capsule error: {0}")]
     CapsuleError(String),
+}
+
+/// An error waiting for [`crate::SendStream::stopped`].
+#[derive(Clone, Error, Debug)]
+pub enum StoppedError {
+    /// The session ended while waiting for the stream.
+    #[error("session error: {0}")]
+    SessionError(#[from] SessionError),
+
+    /// The peer's STOP_SENDING code cannot represent an application error.
+    #[error("invalid STOP_SENDING: {0}")]
+    InvalidCode(quinn::VarInt),
+}
+
+impl From<StoppedError> for WriteError {
+    fn from(err: StoppedError) -> Self {
+        match err {
+            StoppedError::SessionError(err) => Self::SessionError(err),
+            StoppedError::InvalidCode(code) => Self::InvalidStopped(code),
+        }
+    }
+}
+
+/// An error waiting for [`crate::RecvStream::received_reset`].
+#[derive(Clone, Error, Debug)]
+pub enum ResetError {
+    /// The session ended while waiting for the stream.
+    #[error("session error: {0}")]
+    SessionError(#[from] SessionError),
+
+    /// The peer's RESET_STREAM code cannot represent an application error.
+    #[error("invalid RESET_STREAM: {0}")]
+    InvalidCode(quinn::VarInt),
+}
+
+impl From<ResetError> for ReadError {
+    fn from(err: ResetError) -> Self {
+        match err {
+            ResetError::SessionError(err) => Self::SessionError(err),
+            ResetError::InvalidCode(code) => Self::InvalidReset(code),
+        }
+    }
 }
 
 /// An error when writing to [`crate::SendStream`]. Similar to [`quinn::WriteError`].
@@ -329,32 +372,6 @@ pub enum ServerError {
     #[error("rustls error: {0}")]
     Rustls(#[from] rustls::Error),
 }
-
-// #[derive(Clone, Error, Debug)]
-// pub enum SendDatagramError {
-//     #[error("Unsupported peer")]
-//     UnsupportedPeer,
-
-//     #[error("Datagram support Disabled by peer")]
-//     DatagramSupportDisabled,
-
-//     #[error("Datagram Too large")]
-//     TooLarge,
-
-//     #[error("Session errorr: {0}")]
-//     SessionError(#[from] SessionError),
-// }
-
-// impl From<quinn::SendDatagramError> for SendDatagramError {
-//     fn from(value: quinn::SendDatagramError) -> Self {
-//          match value {
-//              quinn::SendDatagramError::UnsupportedByPeer => SendDatagramError::UnsupportedPeer,
-//              quinn::SendDatagramError::Disabled => SendDatagramError::DatagramSupportDisabled,
-//              quinn::SendDatagramError::TooLarge => SendDatagramError::TooLarge,
-//              quinn::SendDatagramError::ConnectionLost(e) => SendDatagramError::SessionError(e.into()),
-//          }
-//     }
-// }
 
 impl web_transport_trait::Error for SessionError {
     fn session_error(&self) -> Option<(u32, String)> {
