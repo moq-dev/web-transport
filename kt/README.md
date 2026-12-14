@@ -70,6 +70,7 @@ suspend fun echo(url: String, config: ClientConfig = ClientConfig()) {
 
 `use` calls the no-argument `close()` to release a native handle. Call
 `close(code, reason)` explicitly to signal shutdown before releasing the handle.
+Cancellation can interrupt `waitClosed()` before graceful shutdown completes.
 Transport failures throw `WebTransportException`. Datagrams are unreliable.
 `maxDatagramSize()` reports the current byte limit, which can grow as the path
 MTU is discovered. Python caches the first value.

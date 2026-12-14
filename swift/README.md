@@ -37,32 +37,37 @@ import Foundation
 import WebTransport
 
 func echo(url: String, config: ClientConfig = ClientConfig()) async throws {
+    let client = try Client(config: config)
     do {
-        let client = try Client(config: config)
         defer { try? client.close(code: 0, reason: "done") }
         let session = try await client.connect(url: url)
-        defer { session.close(code: 0, reason: "done") }
+        do {
+            defer { session.close(code: 0, reason: "done") }
+            let data = Data("hello".utf8)
+            let stream = try await session.openBi()
+            try await stream.send.write(data: data)
+            try await stream.send.finish()
+            let reply = try await stream.recv.readToEnd(limit: 1024)
+            print(String(decoding: reply, as: UTF8.self))
 
-        let data = Data("hello".utf8)
-        let stream = try await session.openBi()
-        try await stream.send.write(data: data)
-        try await stream.send.finish()
-        let reply = try await stream.recv.readToEnd(limit: 1024)
-        print(String(decoding: reply, as: UTF8.self))
-
-        let send = try await session.openUni()
-        try await send.write(data: data)
-        try await send.finish()
-        if UInt64(data.count) <= session.maxDatagramSize() {
-            try session.sendDatagram(data: data)
+            let send = try await session.openUni()
+            try await send.write(data: data)
+            try await send.finish()
+            if UInt64(data.count) <= session.maxDatagramSize() {
+                try session.sendDatagram(data: data)
+            }
         }
+        await session.waitClosed()
     } catch let error as WebTransportError {
         print("WebTransport failed: \(error)")
         throw error
     }
+    await client.waitClosed()
 }
 ```
 
+Each `defer` initiates shutdown at the end of its scope, even on error. On
+success, wait for the session to finish closing before closing the client.
 Transport failures throw `WebTransportError`. Datagrams are unreliable.
 `maxDatagramSize()` reports the current byte limit, which can grow as the path
 MTU is discovered. Python caches the first value.
