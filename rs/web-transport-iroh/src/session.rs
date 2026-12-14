@@ -958,6 +958,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn peer_stream_codes() {
+        let (session, peer, _connect, _settings, _endpoints) = http3_pair().await;
+        stream_codes::check(&session, &peer).await;
+        let (client, peer, _endpoints) = pair().await;
+        stream_codes::check_raw(&Session::raw(client), &peer).await;
+    }
+
+    #[tokio::test]
     async fn receive_drop_uses_the_session_code_space() {
         for raw in [false, true] {
             let (client, peer, _endpoints) = pair().await;
@@ -1052,3 +1060,7 @@ mod tests {
         assert_eq!(Session::raw(server).max_datagram_size(), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/stream_codes.rs"]
+mod stream_codes;
