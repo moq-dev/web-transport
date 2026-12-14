@@ -468,7 +468,7 @@ struct H3SessionAccept {
 struct Uni {
     incoming: Pin<Box<AcceptUni>>,
     pending: FuturesUnordered<Pin<Box<PendingUni>>>,
-    // Keep these critical HTTP/3 streams open through graceful close.
+    // Retain these critical HTTP/3 streams for the lifetime of the session.
     qpack_encoder: Option<endpoint::RecvStream>,
     qpack_decoder: Option<endpoint::RecvStream>,
 }

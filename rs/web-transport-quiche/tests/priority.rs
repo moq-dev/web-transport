@@ -175,7 +175,7 @@ async fn run() -> Result<()> {
     }
 
     // On the current-thread runtime the driver cannot run until we yield.
-    // A barrier only makes writers runnable and lets some drain before others run.
+    // Queue every payload in this turn so the scheduler sees both tiers at once.
     for (stream, send) in streams.iter_mut().enumerate() {
         send.write_all(&vec![tag(stream); PAYLOAD])
             .now_or_never()
