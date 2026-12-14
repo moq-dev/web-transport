@@ -296,11 +296,11 @@ pub enum ReadAllError<E> {
     Read(E),
 }
 
-impl<E: std::fmt::Display> std::fmt::Display for ReadAllError<E> {
+impl<E> std::fmt::Display for ReadAllError<E> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TooLong => f.write_str("stream exceeds the byte limit"),
-            Self::Read(err) => err.fmt(f),
+            Self::Read(_) => f.write_str("failed to read stream"),
         }
     }
 }
