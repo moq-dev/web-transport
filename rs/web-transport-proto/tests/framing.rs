@@ -105,8 +105,8 @@ async fn fragmented_connect_keeps_following_capsules_unread() {
         assert_eq!(decoded.protocols, request.protocols);
         assert_eq!(stream.position, size);
         assert_eq!(
-            Capsule::read(&mut stream).await.unwrap(),
-            Some(capsule.clone())
+            Capsule::decode(&mut &stream.bytes[stream.position..]).unwrap(),
+            capsule
         );
 
         let mut stream = Fragmented::new(fragment);
@@ -118,8 +118,8 @@ async fn fragmented_connect_keeps_following_capsules_unread() {
         assert_eq!(decoded.protocol, response.protocol);
         assert_eq!(stream.position, size);
         assert_eq!(
-            Capsule::read(&mut stream).await.unwrap(),
-            Some(capsule.clone())
+            Capsule::decode(&mut &stream.bytes[stream.position..]).unwrap(),
+            capsule
         );
     }
 }

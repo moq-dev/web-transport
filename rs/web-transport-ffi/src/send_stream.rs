@@ -23,7 +23,7 @@ pub struct SendStream {
 }
 
 impl SendStream {
-    pub fn new(stream: web_transport_quinn::SendStream) -> Arc<Self> {
+    pub(crate) fn new(stream: web_transport_quinn::SendStream) -> Arc<Self> {
         let priority = stream.priority().unwrap_or(0);
         Arc::new(Self {
             inner: Arc::new(Mutex::new(stream)),

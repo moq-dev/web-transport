@@ -4,6 +4,14 @@
 
 ### Changed
 
+- [**breaking**] Deref `Request` to access `ConnectRequest` instead of calling `connect()`.
+  Use session accept methods instead of `SessionAccept`, import `kio` directly,
+  and use the client builder instead of naming `NoCertificateVerification`.
+  Drop matches for `UnexpectedEnd` and `ReadError` on client, server, settings and
+  connect errors, and for `WriteError` on all but connect errors.
+  Call inherent `stats()` for concrete stats. Pass a byte limit to
+  `generic::RecvStream::read_all` and handle `generic::ReadAllError`.
+
 - Contextual errors now display only their own message. Follow `Error::source()`
   to include the cause once in a full report.
 - [**breaking**] `SendStream::stopped()` now returns `StoppedError` on failure and

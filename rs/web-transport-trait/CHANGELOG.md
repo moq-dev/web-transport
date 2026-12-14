@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [**breaking**] Call `RecvStream::read_all(max)` with a byte limit. Handle
+  `ReadAllError::TooLong` after one excess byte or `ReadAllError::Read(err)`
+  for transport failures. An exact fit waits for FIN.
+
 ## [0.5.3](https://github.com/moq-dev/web-transport/compare/web-transport-trait-v0.5.2...web-transport-trait-v0.5.3) - 2026-11-23
 
 ### Other

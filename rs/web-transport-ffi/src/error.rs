@@ -86,11 +86,11 @@ pub enum WebTransportError {
 }
 
 impl WebTransportError {
-    pub fn invalid(msg: impl Into<String>) -> Self {
+    pub(crate) fn invalid(msg: impl Into<String>) -> Self {
         Self::InvalidArgument(msg.into())
     }
 
-    pub fn protocol(msg: impl Into<String>) -> Self {
+    pub(crate) fn protocol(msg: impl Into<String>) -> Self {
         Self::Protocol(msg.into())
     }
 }
@@ -107,7 +107,7 @@ fn close_reason_string(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-pub fn map_connection_error(err: quinn::ConnectionError) -> WebTransportError {
+pub(crate) fn map_connection_error(err: quinn::ConnectionError) -> WebTransportError {
     match err {
         quinn::ConnectionError::TimedOut => WebTransportError::SessionTimeout,
         quinn::ConnectionError::LocallyClosed => WebTransportError::SessionClosedLocally,
@@ -145,7 +145,7 @@ pub fn map_connection_error(err: quinn::ConnectionError) -> WebTransportError {
     }
 }
 
-pub fn map_session_error(err: web_transport_quinn::SessionError) -> WebTransportError {
+pub(crate) fn map_session_error(err: web_transport_quinn::SessionError) -> WebTransportError {
     match err {
         web_transport_quinn::SessionError::ConnectionError(ce) => map_connection_error(ce),
         web_transport_quinn::SessionError::WebTransportError(wte) => match wte {
@@ -162,7 +162,7 @@ pub fn map_session_error(err: web_transport_quinn::SessionError) -> WebTransport
     }
 }
 
-pub fn map_write_error(err: web_transport_quinn::WriteError) -> WebTransportError {
+pub(crate) fn map_write_error(err: web_transport_quinn::WriteError) -> WebTransportError {
     match err {
         web_transport_quinn::WriteError::Stopped(code) => WebTransportError::StreamClosedByPeer {
             kind: "stop".into(),
@@ -176,7 +176,7 @@ pub fn map_write_error(err: web_transport_quinn::WriteError) -> WebTransportErro
     }
 }
 
-pub fn map_read_error(err: web_transport_quinn::ReadError) -> WebTransportError {
+pub(crate) fn map_read_error(err: web_transport_quinn::ReadError) -> WebTransportError {
     match err {
         web_transport_quinn::ReadError::Reset(code) => WebTransportError::StreamClosedByPeer {
             kind: "reset".into(),
@@ -193,7 +193,7 @@ pub fn map_read_error(err: web_transport_quinn::ReadError) -> WebTransportError 
     }
 }
 
-pub fn map_read_to_end_error(
+pub(crate) fn map_read_to_end_error(
     err: web_transport_quinn::ReadToEndError,
     limit: usize,
 ) -> WebTransportError {
@@ -205,7 +205,7 @@ pub fn map_read_to_end_error(
     }
 }
 
-pub fn map_read_exact_error(
+pub(crate) fn map_read_exact_error(
     err: web_transport_quinn::ReadExactError,
     expected: usize,
     buf: &[u8],
@@ -222,7 +222,7 @@ pub fn map_read_exact_error(
     }
 }
 
-pub fn map_send_datagram_error(err: quinn::SendDatagramError) -> WebTransportError {
+pub(crate) fn map_send_datagram_error(err: quinn::SendDatagramError) -> WebTransportError {
     match err {
         quinn::SendDatagramError::UnsupportedByPeer => WebTransportError::DatagramNotSupported {
             reason: "unsupported_by_peer".into(),
@@ -235,7 +235,7 @@ pub fn map_send_datagram_error(err: quinn::SendDatagramError) -> WebTransportErr
     }
 }
 
-pub fn map_client_error(err: web_transport_quinn::ClientError) -> WebTransportError {
+pub(crate) fn map_client_error(err: web_transport_quinn::ClientError) -> WebTransportError {
     match &err {
         web_transport_quinn::ClientError::HttpError(
             web_transport_quinn::ConnectError::ErrorStatus(response),
@@ -256,13 +256,10 @@ pub fn map_client_error(err: web_transport_quinn::ClientError) -> WebTransportEr
     }
 }
 
-pub fn map_server_error(err: web_transport_quinn::ServerError) -> WebTransportError {
+pub(crate) fn map_server_error(err: web_transport_quinn::ServerError) -> WebTransportError {
     match err {
         web_transport_quinn::ServerError::Connection(ce) => map_connection_error(ce),
-        web_transport_quinn::ServerError::UnexpectedEnd
-        | web_transport_quinn::ServerError::WriteError(_)
-        | web_transport_quinn::ServerError::ReadError(_)
-        | web_transport_quinn::ServerError::SettingsError(_)
+        web_transport_quinn::ServerError::SettingsError(_)
         | web_transport_quinn::ServerError::ConnectError(_)
         | web_transport_quinn::ServerError::IoError(_)
         | web_transport_quinn::ServerError::Rustls(_)

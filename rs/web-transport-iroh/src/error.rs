@@ -9,9 +9,6 @@ use crate::{ConnectError, SettingsError};
 #[stack_error(derive, from_sources)]
 #[derive(Clone)]
 pub enum ClientError {
-    #[error("unexpected end of stream")]
-    UnexpectedEnd,
-
     #[error("failed to connect")]
     Connect(#[error(source)] Arc<endpoint::ConnectError>),
 
@@ -259,9 +256,6 @@ impl From<endpoint::ClosedStream> for ClosedStream {
 #[stack_error(derive, from_sources)]
 #[derive(Clone)]
 pub enum ServerError {
-    #[error("unexpected end of stream")]
-    UnexpectedEnd,
-
     #[error("connection failed")]
     Connection(#[error(source, std_err)] endpoint::ConnectionError),
 

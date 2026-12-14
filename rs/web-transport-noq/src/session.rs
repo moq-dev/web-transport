@@ -789,7 +789,7 @@ type PendingBi =
     dyn Future<Output = Result<Option<(noq::SendStream, noq::RecvStream)>, SessionError>> + Send;
 
 // Logic just for accepting streams, which is annoying because of the stream header.
-pub struct SessionAccept {
+pub(crate) struct SessionAccept {
     session_id: VarInt,
 
     // Shared session error for propagation to accepted streams.
@@ -877,7 +877,10 @@ impl SessionAccept {
     // Poll-based because we accept and decode streams in parallel. In async land this
     // would be a `tokio::JoinSet`, but that needs a runtime; `FuturesUnordered` is
     // runtime-agnostic.
-    pub fn poll_accept_uni(&mut self, waiter: &Waiter) -> Poll<Result<RecvStream, SessionError>> {
+    pub(crate) fn poll_accept_uni(
+        &mut self,
+        waiter: &Waiter,
+    ) -> Poll<Result<RecvStream, SessionError>> {
         // Register before polling, not on the way out: the shared waker can fire from the
         // layer below at any point here, and a wake that lands before the caller is on
         // the list would be lost.
@@ -957,7 +960,7 @@ impl SessionAccept {
     /// The same contract as [`poll_accept_uni`](Self::poll_accept_uni): the `waiter`
     /// registration is weak and owned by the caller, and a `Ready` is what the other
     /// parked accepters need to be woken for.
-    pub fn poll_accept_bi(
+    pub(crate) fn poll_accept_bi(
         &mut self,
         waiter: &Waiter,
     ) -> Poll<Result<(SendStream, RecvStream), SessionError>> {
@@ -1145,11 +1148,7 @@ impl web_transport_trait::Session for Session {
         Self::protocol(self)
     }
 
-    #[expect(
-        refining_impl_trait,
-        reason = "callers of the concrete type get the concrete stats"
-    )]
-    fn stats(&self) -> SessionStats {
+    fn stats(&self) -> impl web_transport_trait::Stats {
         Self::stats(self)
     }
 }

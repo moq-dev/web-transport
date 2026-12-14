@@ -134,7 +134,7 @@ async fn reads_are_not_blocked_by_a_stalled_writer() {
         .await
         .expect("accept must not be blocked by the stalled writer")
         .unwrap();
-    let got = tokio::time::timeout(Duration::from_secs(2), rs.read_all())
+    let got = tokio::time::timeout(Duration::from_secs(2), rs.read_all(17))
         .await
         .expect("read must not be blocked by the stalled writer")
         .unwrap();

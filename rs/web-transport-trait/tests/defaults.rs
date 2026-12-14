@@ -12,7 +12,7 @@ use std::{
 };
 
 use bytes::{Bytes, BytesMut};
-use web_transport_trait::{RecvStream, SendStream};
+use web_transport_trait::{ReadAllError, RecvStream, SendStream};
 
 struct Noop;
 
@@ -121,12 +121,14 @@ fn write_buf_advances_only_by_what_was_accepted() {
 /// Produces at most one byte per call.
 struct DripRecv {
     remaining: Bytes,
+    end: Option<TestError>,
 }
 
 impl DripRecv {
     fn new(data: &'static [u8]) -> Self {
         Self {
             remaining: Bytes::from_static(data),
+            end: None,
         }
     }
 }
@@ -136,7 +138,7 @@ impl RecvStream for DripRecv {
 
     async fn read(&mut self, dst: &mut [u8]) -> Result<Option<usize>, TestError> {
         if self.remaining.is_empty() {
-            return Ok(None);
+            return self.end.take().map_or(Ok(None), Err);
         }
         if dst.is_empty() {
             return Ok(Some(0));
@@ -155,10 +157,30 @@ impl RecvStream for DripRecv {
 }
 
 #[test]
-fn read_all_collects_every_byte() {
+fn read_all_checks_fin_at_the_limit() {
+    for max in 0..=6 {
+        for len in 0..=5 {
+            let input = &b"hello"[..len];
+            let mut recv = DripRecv::new(input);
+            let result = block_on(recv.read_all(max));
+            if len <= max {
+                assert_eq!(result.unwrap(), input);
+            } else {
+                assert!(matches!(result, Err(ReadAllError::TooLong)));
+                assert_eq!(recv.remaining, &input[max + 1..]);
+            }
+        }
+    }
+}
+
+#[test]
+fn read_all_propagates_reset_at_limit() {
     let mut recv = DripRecv::new(b"hello");
-    let data = block_on(recv.read_all()).unwrap();
-    assert_eq!(&data[..], b"hello");
+    recv.end = Some(TestError);
+    assert!(matches!(
+        block_on(recv.read_all(5)),
+        Err(ReadAllError::Read(TestError))
+    ));
 }
 
 #[test]

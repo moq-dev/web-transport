@@ -14,17 +14,8 @@ pub enum ClientError {
     #[error(transparent)]
     Crypto(#[from] crate::crypto::ConfigError),
 
-    #[error("unexpected end of stream")]
-    UnexpectedEnd,
-
     #[error("connection error")]
     Connection(#[from] noq::ConnectionError),
-
-    #[error("failed to write")]
-    WriteError(#[from] noq::WriteError),
-
-    #[error("failed to read")]
-    ReadError(#[from] noq::ReadError),
 
     #[error("failed to exchange h3 settings")]
     SettingsError(#[from] SettingsError),
@@ -276,17 +267,8 @@ pub enum ServerError {
     #[error(transparent)]
     Crypto(#[from] crate::crypto::ConfigError),
 
-    #[error("unexpected end of stream")]
-    UnexpectedEnd,
-
     #[error("connection error")]
     Connection(#[from] noq::ConnectionError),
-
-    #[error("failed to write")]
-    WriteError(#[from] noq::WriteError),
-
-    #[error("failed to read")]
-    ReadError(#[from] noq::ReadError),
 
     #[error("failed to exchange h3 settings")]
     SettingsError(#[from] SettingsError),

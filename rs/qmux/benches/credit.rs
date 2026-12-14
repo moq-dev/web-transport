@@ -40,9 +40,10 @@ fn serve(server: Session) {
     tokio::spawn(async move {
         while let Ok((mut send, mut recv)) = server.accept_bi().await {
             tokio::spawn(async move {
-                let data = recv.read_all().await?;
+                let data = recv.read_all(MESSAGE).await?;
                 send.write_all(&data).await?;
-                send.finish()
+                send.finish()?;
+                anyhow::Ok(())
             });
         }
     });
@@ -68,7 +69,7 @@ async fn run(sessions: usize, tasks: usize) -> f64 {
                     let (mut send, mut recv) = client.open_bi().await.unwrap();
                     send.write_all(&message).await.unwrap();
                     send.finish().unwrap();
-                    assert_eq!(recv.read_all().await.unwrap().len(), MESSAGE);
+                    assert_eq!(recv.read_all(MESSAGE).await.unwrap().len(), MESSAGE);
                 }
             }));
         }

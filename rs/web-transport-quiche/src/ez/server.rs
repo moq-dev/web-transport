@@ -1,7 +1,7 @@
+use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use std::{io, marker::PhantomData};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio_quiche::quic::SimpleConnectionIdGenerator;
@@ -211,7 +211,7 @@ impl<M: Metrics> ServerBuilder<M, ServerWithListener> {
         mut self,
         chain: Vec<CertificateDer<'static>>,
         key: PrivateKeyDer<'static>,
-    ) -> io::Result<Server<M>> {
+    ) -> io::Result<Server> {
         self.client_auth.validate()?;
 
         let alpn = std::mem::take(&mut self.alpn);
@@ -227,7 +227,7 @@ impl<M: Metrics> ServerBuilder<M, ServerWithListener> {
     }
 
     /// Configure the server to use a dynamic certificate resolver for TLS.
-    pub fn with_cert_resolver(mut self, resolver: Arc<dyn CertResolver>) -> io::Result<Server<M>> {
+    pub fn with_cert_resolver(mut self, resolver: Arc<dyn CertResolver>) -> io::Result<Server> {
         self.client_auth.validate()?;
 
         let alpn = std::mem::take(&mut self.alpn);
@@ -244,7 +244,7 @@ impl<M: Metrics> ServerBuilder<M, ServerWithListener> {
     fn build_with_hook(
         mut self,
         hook: Arc<dyn tokio_quiche::quic::ConnectionHook + Send + Sync>,
-    ) -> io::Result<Server<M>> {
+    ) -> io::Result<Server> {
         // quiche applies `verify_peer` *after* the hook and would overwrite the
         // verification mode installed there, downgrading a required client
         // certificate to an optional one. On a server the same knob is expressed
@@ -335,14 +335,13 @@ impl Incoming {
 }
 
 /// A QUIC server that accepts new connections.
-pub struct Server<M: Metrics = DefaultMetrics> {
+pub struct Server {
     accept: mpsc::Receiver<io::Result<Incoming>>,
     local_addrs: Vec<SocketAddr>,
-    _metrics: PhantomData<M>,
 }
 
-impl<M: Metrics> Server<M> {
-    fn new(
+impl Server {
+    fn new<M: Metrics>(
         sockets: Vec<tokio_quiche::QuicConnectionStream<M>>,
         local_addrs: Vec<SocketAddr>,
         keep_alive: Option<Duration>,
@@ -376,11 +375,10 @@ impl<M: Metrics> Server<M> {
         Self {
             accept,
             local_addrs,
-            _metrics: PhantomData,
         }
     }
 
-    async fn run_socket(
+    async fn run_socket<M: Metrics>(
         socket: tokio_quiche::QuicConnectionStream<M>,
         accept: mpsc::Sender<io::Result<Incoming>>,
         keep_alive: Option<Duration>,

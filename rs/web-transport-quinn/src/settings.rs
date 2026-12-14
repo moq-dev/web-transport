@@ -4,9 +4,6 @@ use thiserror::Error;
 
 #[derive(Error, Debug, Clone)]
 pub enum SettingsError {
-    #[error("quic stream was closed early")]
-    UnexpectedEnd,
-
     #[error("protocol error")]
     ProtoError(#[from] web_transport_proto::SettingsError),
 
@@ -15,12 +12,6 @@ pub enum SettingsError {
 
     #[error("connection error")]
     ConnectionError(#[from] quinn::ConnectionError),
-
-    #[error("read error")]
-    ReadError(#[from] quinn::ReadError),
-
-    #[error("write error")]
-    WriteError(#[from] quinn::WriteError),
 }
 
 pub struct Settings {

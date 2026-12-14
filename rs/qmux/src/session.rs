@@ -3997,7 +3997,7 @@ mod recv_open_tests {
             .await
             .expect("accept_uni timed out")
             .expect("accept_uni failed");
-        assert_eq!(recv.read_all().await.unwrap().as_ref(), b"hello");
+        assert_eq!(recv.read_all(5).await.unwrap().as_ref(), b"hello");
 
         // The late frame must be dropped: no second stream shows up on the queue.
         let second = tokio::time::timeout(Duration::from_millis(200), session.accept_uni()).await;
@@ -4018,7 +4018,7 @@ mod recv_open_tests {
             .await
             .expect("accept_uni timed out")
             .expect("accept_uni failed");
-        assert_eq!(recv.read_all().await.unwrap().as_ref(), b"helloworld");
+        assert_eq!(recv.read_all(10).await.unwrap().as_ref(), b"helloworld");
     }
 
     /// A FIN for a higher stream index arriving before the first frame of a lower
@@ -4039,14 +4039,14 @@ mod recv_open_tests {
             .await
             .expect("accept_uni timed out")
             .expect("accept_uni failed");
-        assert_eq!(first.read_all().await.unwrap().as_ref(), b"");
+        assert_eq!(first.read_all(0).await.unwrap().as_ref(), b"");
 
         // Stream 6 must still be delivered, not dropped as "already closed".
         let mut second = tokio::time::timeout(Duration::from_secs(1), session.accept_uni())
             .await
             .expect("stream 6 was wrongly dropped as already-closed")
             .expect("accept_uni failed");
-        assert_eq!(second.read_all().await.unwrap().as_ref(), b"hello");
+        assert_eq!(second.read_all(5).await.unwrap().as_ref(), b"hello");
     }
 
     /// A RESET_STREAM can be the first frame for a peer-initiated stream. It must
@@ -4152,7 +4152,7 @@ mod recv_open_tests {
             .await
             .expect("connection credit was not replenished after reset")
             .expect("accept_uni failed");
-        assert_eq!(recv.read_all().await.unwrap().as_ref(), b"12345");
+        assert_eq!(recv.read_all(5).await.unwrap().as_ref(), b"12345");
     }
 
     /// A 100-byte connection and stream window, so a few streams exhaust it.
@@ -4223,7 +4223,7 @@ mod recv_open_tests {
 
         tx.send(uni_stream(4, &[0; 60], true)).unwrap();
         let mut recv = accept(&session).await;
-        assert_eq!(recv.read_all().await.unwrap().len(), 60);
+        assert_eq!(recv.read_all(60).await.unwrap().len(), 60);
     }
 
     /// RFC 9000 §4.5: data the peer sends after STOP_SENDING, up to its final
@@ -4338,7 +4338,7 @@ mod recv_open_tests {
             .expect("stream finished cleanly");
 
         // Reads resume at offset 2, in order, with nothing dropped.
-        assert_eq!(recv.read_all().await.unwrap().as_ref(), b"lloworld!");
+        assert_eq!(recv.read_all(9).await.unwrap().as_ref(), b"lloworld!");
     }
 
     fn poll_once<F: std::future::Future>(future: F) -> std::task::Poll<F::Output> {
@@ -4454,7 +4454,7 @@ mod recv_open_tests {
         let mut recv = session.accept_uni().await.unwrap();
         session.closed().await;
         assert!(session.accept_uni().await.is_err());
-        assert_eq!(recv.read_all().await.unwrap(), b"finished".as_slice());
+        assert_eq!(recv.read_all(8).await.unwrap(), b"finished".as_slice());
         assert!(recv.closed().await.is_ok());
     }
 
@@ -4580,7 +4580,7 @@ mod recv_open_tests {
             .await
             .expect("accept_uni timed out")
             .expect("accept_uni failed")
-            .read_all()
+            .read_all(1)
             .await
             .unwrap();
         assert_eq!(session.conn_recv_credit.window(), 1_000);
@@ -4611,7 +4611,7 @@ mod recv_open_tests {
             .await
             .expect("connection closed after legacy reset")
             .expect("accept_uni failed");
-        assert_eq!(next.read_all().await.unwrap().as_ref(), b"ok");
+        assert_eq!(next.read_all(2).await.unwrap().as_ref(), b"ok");
     }
 }
 
@@ -4753,12 +4753,12 @@ mod stream_payload_tests {
         .unwrap()
     }
 
-    async fn read_uni(session: &Session) -> Vec<u8> {
+    async fn read_uni(session: &Session, max: usize) -> Vec<u8> {
         let mut recv = tokio::time::timeout(Duration::from_secs(1), session.accept_uni())
             .await
             .expect("accept_uni timed out")
             .expect("accept_uni failed");
-        recv.read_all().await.unwrap().to_vec()
+        recv.read_all(max).await.unwrap().to_vec()
     }
 
     fn stream_payload_len(record: &Bytes) -> usize {
@@ -4785,7 +4785,7 @@ mod stream_payload_tests {
         assert_eq!(frame.len(), DEFAULT_MAX_RECORD_SIZE as usize);
         peer.inbound.send(frame).unwrap();
 
-        assert_eq!(read_uni(&session).await, payload);
+        assert_eq!(read_uni(&session, payload.len()).await, payload);
     }
 
     /// draft-00 §5.2 bounds the whole frame at `max_frame_size`, so a frame of
@@ -4799,7 +4799,7 @@ mod stream_payload_tests {
         assert_eq!(frame.len(), crate::MAX_FRAME_SIZE);
         peer.inbound.send(frame).unwrap();
 
-        assert_eq!(read_uni(&session).await, payload);
+        assert_eq!(read_uni(&session, payload.len()).await, payload);
     }
 
     /// One byte past it is a frame-size violation, which draft-00 §5.2 requires
@@ -6385,7 +6385,7 @@ mod socket_stats_tests {
                             StreamDir::Uni => f.session.accept_uni().await.unwrap(),
                             StreamDir::Bi => f.session.accept_bi().await.unwrap().1,
                         };
-                        assert_eq!(recv.read_all().await.unwrap(), b"received"[..]);
+                        assert_eq!(recv.read_all(8).await.unwrap(), b"received"[..]);
                     }
                 })
                 .await

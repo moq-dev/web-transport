@@ -178,13 +178,6 @@ impl Request {
     pub fn conn(&self) -> &noq::Connection {
         &self.conn
     }
-
-    /// Returns the CONNECT request that was sent by the client.
-    ///
-    /// DEPRECATED: You can access this via the Deref impl.
-    pub fn connect(&self) -> &ConnectRequest {
-        &self.connect
-    }
 }
 
 impl core::ops::Deref for Request {

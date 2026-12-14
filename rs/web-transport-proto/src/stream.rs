@@ -14,10 +14,6 @@ impl StreamUni {
     pub fn encode<B: BufMut>(&self, buf: &mut B) {
         self.0.encode(buf)
     }
-
-    pub fn is_grease(&self) -> bool {
-        self.0.is_grease()
-    }
 }
 
 macro_rules! streams_uni {

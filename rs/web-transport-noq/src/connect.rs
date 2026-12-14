@@ -6,17 +6,11 @@ use thiserror::Error;
 
 #[derive(Error, Debug, Clone)]
 pub enum ConnectError {
-    #[error("quic stream was closed early")]
-    UnexpectedEnd,
-
     #[error("protocol error")]
     ProtoError(#[from] web_transport_proto::ConnectError),
 
     #[error("connection error")]
     ConnectionError(#[from] noq::ConnectionError),
-
-    #[error("read error")]
-    ReadError(#[from] noq::ReadError),
 
     #[error("write error")]
     WriteError(#[from] noq::WriteError),
