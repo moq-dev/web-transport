@@ -60,7 +60,7 @@ async fn reset_stream_keeps_connection_alive() -> Result<()> {
     // made `stream_shutdown` return `Done`). A peer reset must never propagate to
     // the session.
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.context("server accept")?;
+        let request = server.accept().await?.context("server accept")?;
         let session = request.ok().await.context("server session")?;
 
         loop {

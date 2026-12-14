@@ -98,7 +98,11 @@ async fn abandoned_accepters_release_their_wakers() -> Result<()> {
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<(Connection, Vec<Arc<FlagWaker>>)>();
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.expect("a connection");
+        let request = server
+            .accept()
+            .await
+            .expect("server accept")
+            .expect("a connection");
         let session = request.ok().await.expect("an established session");
 
         // Each iteration is a distinct task's worth of waker, registered by a single
@@ -177,7 +181,11 @@ async fn concurrent_accept_wakes_every_accepter() -> Result<()> {
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.expect("a connection");
+        let request = server
+            .accept()
+            .await
+            .expect("server accept")
+            .expect("a connection");
         let session = request.ok().await.expect("an established session");
 
         // The first accepter registers, then parks. No stream can have arrived yet:
@@ -252,7 +260,11 @@ async fn two_tasks_can_accept_concurrently() -> Result<()> {
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.expect("a connection");
+        let request = server
+            .accept()
+            .await
+            .expect("server accept")
+            .expect("a connection");
         let session = request.ok().await.expect("an established session");
 
         // Two accepters on two clones, exactly as an application would fan out.
@@ -317,7 +329,11 @@ async fn a_departing_accepter_does_not_strand_the_others() -> Result<()> {
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
 
     let server_task = tokio::spawn(async move {
-        let request = server.accept().await.expect("a connection");
+        let request = server
+            .accept()
+            .await
+            .expect("server accept")
+            .expect("a connection");
         let session = request.ok().await.expect("an established session");
 
         // A parks first.

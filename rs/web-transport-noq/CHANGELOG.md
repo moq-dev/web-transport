@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- [**breaking**] `SendStream::stopped()` now returns `StoppedError` on failure and
+  `RecvStream::received_reset()` returns `ResetError`. Match `SessionError(err)` for
+  session failures and `InvalidCode(raw)` for invalid peer codes. The receive
+  stream trait's `closed()` now reports peer resets as read errors.
+
 ## [0.5.0](https://github.com/moq-dev/web-transport/compare/web-transport-noq-v0.4.5...web-transport-noq-v0.5.0) - 2026-11-23
 
 ### Added
