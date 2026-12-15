@@ -1,0 +1,14 @@
+name: Queue
+
+on:
+  push:
+    branches: [quest-queue/main/candidate]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Queue
+    # The public runner group admits only the reusable workflow on main.
+    uses: moq-dev/web-transport/.github/workflows/queue-build.yml@main

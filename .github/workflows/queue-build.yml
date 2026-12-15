@@ -1,0 +1,30 @@
+name: Queue build
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    # Runner groups authorize the callee. Check the caller before taking a runner.
+    if: >-
+      github.repository == 'moq-dev/web-transport' &&
+      github.event_name == 'push' && !github.event.deleted &&
+      github.ref_protected &&
+      github.ref == 'refs/heads/quest-queue/main/candidate'
+    runs-on: [self-hosted, Linux, X64, public]
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+    steps:
+      # Actions expressions ignore case. Git ref names are case-sensitive.
+      - run: test "$GITHUB_REF" = refs/heads/quest-queue/main/candidate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: mbx setup --yes
+      - run: nix develop --command just ci
