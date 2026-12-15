@@ -12,8 +12,8 @@ pluginManagement {
     // Pins the Android plugins for r8-check, which applies them without a version.
     // Without `-Pandroid.enabled=true` the plugin markers are never resolved.
     plugins {
-        id("com.android.kotlin.multiplatform.library") version "9.5.2"
-        id("com.android.application") version "9.5.2"
+        id("com.android.kotlin.multiplatform.library") version "9.5.3"
+        id("com.android.application") version "9.5.3"
     }
 }
 
