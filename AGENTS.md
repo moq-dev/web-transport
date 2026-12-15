@@ -8,7 +8,7 @@ CI runs no checks on pull requests, so run these before pushing, inside the Nix 
 just check  # lint, formatting, compile checks
 just test   # Rust and WASM tests
 just fix    # auto-fix formatting/lints
-just ci     # check and test with fewer compiles (what the pre-push hook runs)
+just ci     # check and test with fewer compiles (what Kixel Queue runs)
 just check-powerset  # every feature combination; not in check or ci, so run it before pushing a Cargo feature change
 ```
 

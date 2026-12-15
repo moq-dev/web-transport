@@ -22,8 +22,8 @@ updates:
         patterns:
           - "*"
 
-  # Dependabot bypasses the local pre-push hook. Before merging a Cargo PR,
-  # check out its head and run `nix develop --command just ci` locally.
+  # Kixel Queue runs `just ci` before landing to main; run `nix develop --command just ci`
+  # locally if verifying a Cargo PR before arming it.
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
