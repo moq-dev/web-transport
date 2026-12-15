@@ -32,7 +32,7 @@ rustls-platform-verifier = "0.7"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 tokio-util = "0.7"
-uniffi = { version = "0.32", features = ["cli"] }
+uniffi = { version = "0.33", features = ["cli"] }
 url = "2"
 web-transport-quinn = { workspace = true }
 
