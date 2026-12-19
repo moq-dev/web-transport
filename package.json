@@ -13,8 +13,8 @@
 		"test:browser": "playwright test --config rs/web-transport-wasm/browser/playwright.config.ts"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.10",
-		"@playwright/test": "1.65.2",
+		"@biomejs/biome": "^2.6.11",
+		"@playwright/test": "1.66.0",
 		"publint": "^0.3.25",
 		"typescript": "7.1.1-rc"
 	}
