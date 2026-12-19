@@ -26,4 +26,9 @@ jobs:
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       # Check the tree without realizing the full development shell.
-      - run: nix run .#quest -- check
+      - run: |
+          rev=$(jq -er '.nodes[.nodes.root.inputs.quest].locked.rev' flake.lock)
+          echo "Quest revision $rev"
+          nix build --out-link "$RUNNER_TEMP/quest" "github:kixel-ai/quest/$rev"
+          "$RUNNER_TEMP/quest/bin/quest" --version
+          "$RUNNER_TEMP/quest/bin/quest" check
