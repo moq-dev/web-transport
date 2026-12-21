@@ -4,10 +4,11 @@ use std::{
 };
 
 use bytes::{BufMut, Bytes};
+use kio::Park;
 use tokio::io::{AsyncRead, ReadBuf};
 use web_transport_trait::ReadAllError;
 
-use crate::{ez, waiters::Parked, StreamError};
+use crate::{ez, StreamError};
 
 // "DECV" in ascii; if you see this then read everything or close(code)
 // hex: 0x44454356, or 0x52E4EA9B7F80 as an HTTP error code
@@ -20,16 +21,16 @@ pub struct RecvStream {
 
     // For the poll traits, which are handed a `Context` rather than a waiter. One cell
     // covers both read methods: they are the same operation.
-    parked_read: Parked,
-    parked_closed: Parked,
+    parked_read: Park,
+    parked_closed: Park,
 }
 
 impl RecvStream {
     pub(super) fn new(inner: ez::RecvStream) -> Self {
         Self {
             inner,
-            parked_read: Parked::default(),
-            parked_closed: Parked::default(),
+            parked_read: Park::default(),
+            parked_closed: Park::default(),
         }
     }
 

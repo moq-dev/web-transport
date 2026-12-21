@@ -1,8 +1,8 @@
-use crate::{ez, h3, waiters::Parked, ClientError, RecvStream, SendStream, SessionError};
+use crate::{ez, h3, ClientError, RecvStream, SendStream, SessionError};
 
 use bytes::{Bytes, BytesMut};
 use futures::{stream::FuturesUnordered, Stream, StreamExt};
-use kio::{Bridge, Waiter};
+use kio::{Bridge, Park, Waiter};
 use web_transport_proto::{ConnectRequest, ConnectResponse, Frame, StreamUni, VarInt};
 
 use std::{
@@ -96,12 +96,12 @@ pub struct Connection {
     // Both `SessionAccept` and `ez` hold their waiters weakly, so the handle this clone
     // registered with has to outlive the poll that made it: one cell per operation,
     // per-clone, like the state above.
-    parked_accept_uni: Parked,
-    parked_accept_bi: Parked,
-    parked_open_uni: Parked,
-    parked_open_bi: Parked,
-    parked_recv_datagram: Parked,
-    parked_closed: Parked,
+    parked_accept_uni: Park,
+    parked_accept_bi: Park,
+    parked_open_uni: Park,
+    parked_open_bi: Park,
+    parked_recv_datagram: Park,
+    parked_closed: Park,
 }
 
 /// Where an in-progress `poll_open_uni` got to.
@@ -191,12 +191,12 @@ impl Connection {
             _settings: Some(Arc::new(settings)),
             open_uni: OpenUni::Idle,
             open_bi: OpenBi::Idle,
-            parked_accept_uni: Parked::default(),
-            parked_accept_bi: Parked::default(),
-            parked_open_uni: Parked::default(),
-            parked_open_bi: Parked::default(),
-            parked_recv_datagram: Parked::default(),
-            parked_closed: Parked::default(),
+            parked_accept_uni: Park::default(),
+            parked_accept_bi: Park::default(),
+            parked_open_uni: Park::default(),
+            parked_open_bi: Park::default(),
+            parked_recv_datagram: Park::default(),
+            parked_closed: Park::default(),
         }
     }
 
@@ -430,12 +430,12 @@ impl Connection {
             alpn: Default::default(),
             open_uni: OpenUni::Idle,
             open_bi: OpenBi::Idle,
-            parked_accept_uni: Parked::default(),
-            parked_accept_bi: Parked::default(),
-            parked_open_uni: Parked::default(),
-            parked_open_bi: Parked::default(),
-            parked_recv_datagram: Parked::default(),
-            parked_closed: Parked::default(),
+            parked_accept_uni: Park::default(),
+            parked_accept_bi: Park::default(),
+            parked_open_uni: Park::default(),
+            parked_open_bi: Park::default(),
+            parked_recv_datagram: Park::default(),
+            parked_closed: Park::default(),
         }
     }
 

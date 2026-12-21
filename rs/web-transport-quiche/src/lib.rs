@@ -34,7 +34,6 @@ mod error;
 mod recv;
 mod send;
 mod server;
-mod waiters;
 
 pub use client::*;
 pub use connection::*;

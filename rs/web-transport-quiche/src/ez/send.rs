@@ -1,4 +1,4 @@
-use kio::Waiter;
+use kio::{Park, Waiter};
 use std::{
     collections::VecDeque,
     io,
@@ -12,7 +12,7 @@ use tokio::io::AsyncWrite;
 
 use tokio_quiche::quic::QuicheConnection;
 
-use crate::{ez::DriverState, waiters::Parked};
+use crate::ez::DriverState;
 
 use super::{Lock, StreamError, StreamId};
 
@@ -273,7 +273,7 @@ pub struct SendStream {
     driver: Lock<DriverState>,
 
     // For the `AsyncWrite` impl, which is handed a `Context` rather than a waiter.
-    parked: Parked,
+    parked: Park,
 }
 
 impl SendStream {
@@ -282,7 +282,7 @@ impl SendStream {
             id,
             state,
             driver,
-            parked: Parked::default(),
+            parked: Park::default(),
         }
     }
 
