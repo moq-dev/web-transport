@@ -2,7 +2,7 @@
 
 ## Goal
 
-Every Rust crate here except Quiche and QMux takes its TLS crypto only from [rind](https://github.com/kixel-ai/rind) through `rind-rustls`, so their builds compile no C crypto. For those crates on every release target, `cargo tree -e normal,build -i` finds no aws-lc-sys, ring, or `cc` reached through a crypto crate. Their `aws-lc-rs` and `ring` features are removed.
+Every Rust crate here except Quiche and QMux takes its TLS crypto only from [rind](https://github.com/kixel-ai/rind) through `rind-rustls` and compiles no C for TLS. Their `aws-lc-rs` and `ring` features are removed.
 
 Non-goals: web-transport-quiche, which is BoringSSL (rind doesn't apply); qmux, which is being retired in favour of [moq-dev/moq's qmux](https://github.com/moq-dev/moq/blob/main/rs/qmux/MIGRATE.md), already on rind; and WASM, which uses the browser's TLS.
 
@@ -18,7 +18,7 @@ Decided with the maintainer on 2026-11-06 (planning interview, following moq's [
 
 The epic's own work, once every child has merged:
 
-- A CI guard that no release target's normal or build graph holds aws-lc-sys, ring, or `cc` through a crypto crate. Quiche's and QMux's graphs are exempt.
+- On every release target, CI checks each crate's normal and build dependencies with `cargo tree -e normal,build -i`. Reject aws-lc-sys and ring anywhere in the graph and `cc` on paths through TLS crypto crates. Quiche and QMux are exempt.
 - Remove leftover aws-lc-rs and ring from the workspace, except QMux's and dev-dependencies that only tests use.
 
 Decision prompts (✅ chosen):
@@ -30,3 +30,4 @@ Decision prompts (✅ chosen):
 - CPU refusal: ✅ error at finish / fallible `new()` / panic. Superseded: rind no longer refuses CPUs.
 - Split: ✅ a1 epic, per crate / one quest / a2 epic.
 - Docs: ✅ inline only / migration page.
+- Decided 2026-12-21 (maintainer, /quest-run): ✅ Limit the `cc` guard to TLS crypto so web-transport-iroh can move to rind-rustls 0.23.5 now. Exempt blake3's build dependency on `cc` until upstream makes it optional. Even a pure Rust build pulls it in without compiling C. / Rejected keeping iroh blocked on that dependency.

@@ -2,11 +2,9 @@
 
 ## Goal
 
-web-transport-iroh's normal and build graph reaches no `cc` through blake3, so the [rind epic](/quest/a1/rind/README.md)'s graph check can pass for iroh.
+web-transport-iroh's normal and build dependencies no longer pull in `cc` through blake3.
 
 ## Plan
-
-Wait for upstream. To keep the rind epic's no-C-crypto goal literal, `web-transport-iroh` keeps `ring` as an option and `aws-lc-rs` as the default until blake3 makes `cc` optional.
 
 `Cargo.lock` resolves iroh 1.7.0 and iroh-relay 1.7.0, which require blake3 `^1.8.3` and `^1.8.2` respectively. Both resolve to blake3 1.8.9, which keeps `cc` as an unconditional build dependency, even with its `pure` feature, which compiles no C. So `cargo tree -e normal,build -i cc` still finds `blake3 -> cc` after the iroh migration. The draft [#493](https://github.com/moq-dev/web-transport/pull/493) found it.
 
