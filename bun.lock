@@ -37,7 +37,7 @@
     },
     "js/web-transport": {
       "name": "@moq/web-transport",
-      "version": "0.1.6",
+      "version": "0.2.0",
       "devDependencies": {
         "@napi-rs/cli": "^3",
         "@types/bun": "^1.4.5",
@@ -45,11 +45,11 @@
         "typescript": "7.1.1-rc",
       },
       "optionalDependencies": {
-        "@moq/web-transport-darwin-arm64": "0.1.6",
-        "@moq/web-transport-darwin-x64": "0.1.6",
-        "@moq/web-transport-linux-arm64-gnu": "0.1.6",
-        "@moq/web-transport-linux-x64-gnu": "0.1.6",
-        "@moq/web-transport-win32-x64-msvc": "0.1.6",
+        "@moq/web-transport-darwin-arm64": "0.2.0",
+        "@moq/web-transport-darwin-x64": "0.2.0",
+        "@moq/web-transport-linux-arm64-gnu": "0.2.0",
+        "@moq/web-transport-linux-x64-gnu": "0.2.0",
+        "@moq/web-transport-win32-x64-msvc": "0.2.0",
       },
     },
   },
@@ -173,16 +173,6 @@
     "@moq/web-socket-stream": ["@moq/web-socket-stream@workspace:js/web-socket-stream"],
 
     "@moq/web-transport": ["@moq/web-transport@workspace:js/web-transport"],
-
-    "@moq/web-transport-darwin-arm64": ["@moq/web-transport-darwin-arm64@0.1.6", "", { "os": "darwin", "cpu": "arm64" }, "sha512-OQ+mYCvlXYoTN5qPqd91B+L6AHZ0P6MZNGrA5Y47bk/seoPZ2zyUYkJd/6vyNX6XXmLmNTZfvnjLedRxl6zefA=="],
-
-    "@moq/web-transport-darwin-x64": ["@moq/web-transport-darwin-x64@0.1.6", "", { "os": "darwin", "cpu": "x64" }, "sha512-W1yu5D/21jivvWtwdxIeZVyta4uaMByBNVRYCACZKCUMudyy8J7wmAgJPdloeHyjSIl6om6hsQHxKYIpANKnmA=="],
-
-    "@moq/web-transport-linux-arm64-gnu": ["@moq/web-transport-linux-arm64-gnu@0.1.6", "", { "os": "linux", "cpu": "arm64" }, "sha512-tCUVQudEaU7en7ltQLbDTEsGt73v9SIt0cACHZS4Ba8EFahTLifBCms7D+rvI7PsYBIEuK+oEisH5hJ1j2yd7A=="],
-
-    "@moq/web-transport-linux-x64-gnu": ["@moq/web-transport-linux-x64-gnu@0.1.6", "", { "os": "linux", "cpu": "x64" }, "sha512-WfcaCW4WgymUPZ8MckKD2MLOI6Xdyswki4U8wnGTj8jvmM413ppb/Y2lkfolMoehfYr+F+sZELfdy/nBzZAmaQ=="],
-
-    "@moq/web-transport-win32-x64-msvc": ["@moq/web-transport-win32-x64-msvc@0.1.6", "", { "os": "win32", "cpu": "x64" }, "sha512-V/4Euf+J+qcbedX5OfJlYzshvD+WedZVfLsQ3Hu3sXhLXDvbKjipC+MJAGWayKvK+n57fugVEr9SIJZj6BpAxQ=="],
 
     "@napi-rs/cli": ["@napi-rs/cli@3.11.1", "", { "dependencies": { "@inquirer/prompts": "^8.7.5", "@napi-rs/cross-toolchain": "^1.0.5", "@napi-rs/wasm-tools": "^1.1.2", "@octokit/rest": "^22.0.1", "clipanion": "^4.0.0-rc.4", "colorette": "^2.0.20", "es-toolkit": "^1.53.1", "js-yaml": "^5.5.0", "obug": "^3.0.0", "semver": "^7.8.6", "typanion": "^3.14.0", "typescript": "^6.0.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || ^2.0.0-beta.2", "@emnapi/runtime": "^1.7.1 || ^2.0.0-beta.2", "emnapi": "^1.7.1 || ^2.0.0-beta.2" }, "optionalPeers": ["@emnapi/core", "@emnapi/runtime", "emnapi"], "bin": { "napi": "dist/cli.js", "napi-raw": "cli.mjs" } }, "sha512-OGgD7qK01x5/YXHvOadEhgIsCHxw87WMnE7cPMvHAgStsCZJS+hVOu8KtWXj+vBeVwH/Ufi0S1jUD+Djqn3r+w=="],
 
