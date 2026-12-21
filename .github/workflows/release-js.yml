@@ -52,7 +52,7 @@ jobs:
 
       - name: Install cross-compilation tools
         if: matrix.cross
-        uses: taiki-e/setup-cross-toolchain-action@v1.44.0
+        uses: taiki-e/setup-cross-toolchain-action@v1.44.1
         with:
           target: ${{ matrix.target }}
 
