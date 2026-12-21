@@ -8,10 +8,7 @@ use std::{
     time::Duration,
 };
 
-use iroh::{
-    Endpoint,
-    endpoint::{ConnectionError, ReadError, VarInt, presets},
-};
+use iroh::endpoint::{ConnectionError, ReadError, VarInt};
 use n0_tracing_test::traced_test;
 use tokio::time::timeout;
 use tracing::Instrument;
@@ -44,14 +41,15 @@ impl Wake for FlagWaker {
 #[tokio::test]
 #[traced_test]
 async fn h3_smoke() -> n0_error::Result<()> {
-    let client = Endpoint::bind(presets::Minimal)
+    let client = crate::crypto::endpoint()
+        .bind()
         .instrument(tracing::error_span!("client-ep"))
         .await
         .unwrap();
     let client_id = client.id();
     let client = Client::new(client);
 
-    let server = Endpoint::builder(presets::Minimal)
+    let server = crate::crypto::endpoint()
         .alpns(vec![ALPN_H3.as_bytes().to_vec()])
         .bind()
         .instrument(tracing::error_span!("server-ep"))
@@ -126,10 +124,10 @@ async fn h3_smoke() -> n0_error::Result<()> {
 #[tokio::test]
 #[traced_test]
 async fn concurrent_accept_wakes_every_accepter() -> n0_error::Result<()> {
-    let client = Endpoint::bind(presets::Minimal).await.unwrap();
+    let client = crate::crypto::endpoint().bind().await.unwrap();
     let client = Client::new(client);
 
-    let server = Endpoint::builder(presets::Minimal)
+    let server = crate::crypto::endpoint()
         .alpns(vec![ALPN_H3.as_bytes().to_vec()])
         .bind()
         .await
@@ -204,14 +202,14 @@ async fn concurrent_accept_wakes_every_accepter() -> n0_error::Result<()> {
 
 #[tokio::test]
 #[traced_test]
-async fn quic_smoke() -> n0_error::Result<()> {
+async fn quic_smoke_with_retry() -> n0_error::Result<()> {
     const ALPN: &str = "moql";
 
-    let client = Endpoint::bind(presets::Minimal).await.unwrap();
+    let client = crate::crypto::endpoint().bind().await.unwrap();
     let client_id = client.id();
     let client = Client::new(client);
 
-    let server = Endpoint::builder(presets::Minimal)
+    let server = crate::crypto::endpoint()
         .alpns(vec![ALPN.as_bytes().to_vec()])
         .bind()
         .await
@@ -239,7 +237,10 @@ async fn quic_smoke() -> n0_error::Result<()> {
 
     let server_task = tokio::task::spawn({
         async move {
-            let conn = server.accept().await.unwrap().await.unwrap();
+            server.accept().await.unwrap().retry().unwrap();
+            let incoming = server.accept().await.unwrap();
+            assert!(incoming.remote_addr_validated());
+            let conn = incoming.await.unwrap();
             assert_eq!(conn.alpn(), ALPN.as_bytes());
             let request = QuicRequest::accept(conn);
             assert_eq!(request.conn().remote_id(), client_id);
@@ -272,10 +273,10 @@ async fn quic_smoke() -> n0_error::Result<()> {
 #[tokio::test]
 #[traced_test]
 async fn two_tasks_can_accept_concurrently() -> n0_error::Result<()> {
-    let client = Endpoint::bind(presets::Minimal).await.unwrap();
+    let client = crate::crypto::endpoint().bind().await.unwrap();
     let client = Client::new(client);
 
-    let server = Endpoint::builder(presets::Minimal)
+    let server = crate::crypto::endpoint()
         .alpns(vec![ALPN_H3.as_bytes().to_vec()])
         .bind()
         .await
@@ -349,10 +350,10 @@ async fn abandoned_accepters_release_their_wakers() -> n0_error::Result<()> {
     /// Well past any plausible bound on concurrent accepters.
     const ABANDONED: usize = 256;
 
-    let client = Endpoint::bind(presets::Minimal).await.unwrap();
+    let client = crate::crypto::endpoint().bind().await.unwrap();
     let client = Client::new(client);
 
-    let server = Endpoint::builder(presets::Minimal)
+    let server = crate::crypto::endpoint()
         .alpns(vec![ALPN_H3.as_bytes().to_vec()])
         .bind()
         .await
@@ -437,9 +438,9 @@ async fn raw_stream_codes() -> n0_error::Result<()> {
     const ALPN: &str = "moql";
     const CODE: u32 = 5;
 
-    let client = Endpoint::bind(presets::Minimal).await.unwrap();
+    let client = crate::crypto::endpoint().bind().await.unwrap();
     let client = Client::new(client);
-    let server = Endpoint::builder(presets::Minimal)
+    let server = crate::crypto::endpoint()
         .alpns(vec![ALPN.as_bytes().to_vec()])
         .bind()
         .await
@@ -531,8 +532,8 @@ async fn h3_capsule_close_then(quic_close: bool) -> n0_error::Result<()> {
     use web_transport_proto::{Capsule, ConnectResponse, Frame};
     use web_transport_trait::Error as _;
 
-    let client = Client::new(Endpoint::bind(presets::Minimal).await.unwrap());
-    let server = Endpoint::builder(presets::Minimal)
+    let client = Client::new(crate::crypto::endpoint().bind().await.unwrap());
+    let server = crate::crypto::endpoint()
         .alpns(vec![ALPN_H3.as_bytes().to_vec()])
         .bind()
         .await
@@ -607,8 +608,8 @@ async fn h3_capsule_close_then(quic_close: bool) -> n0_error::Result<()> {
 #[tokio::test]
 #[traced_test]
 async fn h3_local_close_reason() -> n0_error::Result<()> {
-    let client = Client::new(Endpoint::bind(presets::Minimal).await.unwrap());
-    let server = Endpoint::builder(presets::Minimal)
+    let client = Client::new(crate::crypto::endpoint().bind().await.unwrap());
+    let server = crate::crypto::endpoint()
         .alpns(vec![ALPN_H3.as_bytes().to_vec()])
         .bind()
         .await
@@ -655,8 +656,8 @@ async fn h3_response_and_rejection_preserve_headers() -> n0_error::Result<()> {
         StatusCode::FORBIDDEN,
         StatusCode::NO_CONTENT,
     ] {
-        let client = Client::new(Endpoint::bind(presets::Minimal).await?);
-        let server = Endpoint::builder(presets::Minimal)
+        let client = Client::new(crate::crypto::endpoint().bind().await?);
+        let server = crate::crypto::endpoint()
             .alpns(vec![ALPN_H3.as_bytes().to_vec()])
             .bind()
             .await?;

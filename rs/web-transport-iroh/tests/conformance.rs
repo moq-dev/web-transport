@@ -10,8 +10,14 @@ mod conformance;
 
 #[tokio::test]
 async fn async_conformance() -> anyhow::Result<()> {
-    let client = Client::new(Endpoint::bind(presets::Minimal).await?);
-    let server = Endpoint::builder(presets::Minimal)
+    let client = Client::new(
+        Endpoint::builder(presets::Empty)
+            .crypto_provider(web_transport_iroh::crypto::default_provider())
+            .bind()
+            .await?,
+    );
+    let server = Endpoint::builder(presets::Empty)
+        .crypto_provider(web_transport_iroh::crypto::default_provider())
         .alpns(vec![ALPN_H3.as_bytes().to_vec()])
         .bind()
         .await?;

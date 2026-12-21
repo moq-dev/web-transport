@@ -16,6 +16,33 @@ See the [package and backend selection guide](../../PACKAGE-SELECTION.md) for al
 See [stream closure](../web-transport-trait/README.md#stream-closure) for the
 results of `stopped()`, `received_reset()` and the stream traits' `closed()`.
 
+## TLS provider
+
+Configure endpoints before passing them to `Client` or accepting connections.
+
+```rust,no_run
+use web_transport_iroh::{Client, crypto, iroh::{Endpoint, endpoint::presets}};
+async fn example() -> Result<(), Box<dyn std::error::Error>> {
+let endpoint = Endpoint::builder(presets::Empty)
+    .crypto_provider(crypto::default_provider())
+    .bind()
+    .await?;
+let client = Client::new(endpoint);
+client.close().await;
+Ok(())
+}
+```
+
+`crypto::default_provider()` uses the installed rustls provider or
+[rind-rustls](https://github.com/kixel-ai/rind) without installing a global
+provider. It puts AES-256-GCM ahead of AES-128-GCM for iroh's 32-byte Retry
+key and retains AES-128-GCM for QUIC Initial packets. A custom provider needs
+both capabilities. ChaCha20-Poly1305 stays first on hosts without hardware AES.
+
+The default features are `metrics` and `portmapper`. Enable `qlog` for QUIC logs.
+With iroh's built-in TLS providers disabled, use `presets::Empty` and configure
+relays and address lookup as needed.
+
 ## Session closure
 
 A peer close capsule reports `WebTransportError::Closed` with its application code

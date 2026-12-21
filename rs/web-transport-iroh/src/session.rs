@@ -773,10 +773,7 @@ impl web_transport_trait::Stats for SessionStats {
 
 #[cfg(test)]
 mod tests {
-    use iroh::{
-        Endpoint,
-        endpoint::{QuicTransportConfig, presets},
-    };
+    use iroh::{Endpoint, endpoint::QuicTransportConfig};
 
     use super::*;
 
@@ -790,12 +787,12 @@ mod tests {
 
     /// [`pair`], with the client using `transport`.
     async fn pair_with(transport: QuicTransportConfig) -> (Connection, Connection, [Endpoint; 2]) {
-        let client = Endpoint::builder(presets::Minimal)
+        let client = crate::crypto::endpoint()
             .transport_config(transport)
             .bind()
             .await
             .unwrap();
-        let server = Endpoint::builder(presets::Minimal)
+        let server = crate::crypto::endpoint()
             .alpns(vec![ALPN.to_vec()])
             .bind()
             .await
