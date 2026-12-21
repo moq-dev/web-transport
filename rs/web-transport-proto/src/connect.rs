@@ -748,7 +748,7 @@ mod protocol_negotiation {
     /// Encode a single string as an RFC 8941 Structured Field Item.
     pub fn encode_item(protocol: &str) -> Result<String, ConnectError> {
         let s = StringRef::from_str(protocol)?;
-        Ok(ItemSerializer::new().bare_item(s).finish())
+        Ok(ItemSerializer::new(s).finish())
     }
 
     /// Decode an RFC 8941 Structured Field Item (single string).

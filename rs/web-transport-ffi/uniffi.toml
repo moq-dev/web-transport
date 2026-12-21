@@ -1,0 +1,2 @@
+[bindings.kotlin]
+java_8_compatible = true
