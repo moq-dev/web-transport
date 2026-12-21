@@ -23,9 +23,31 @@ lint:
 check-lock:
 	cargo metadata --locked --format-version 1 > /dev/null
 
+# Check the license texts shipped by every publishable crate.
+check-licenses:
+	#!/usr/bin/env python3
+	import json
+	from pathlib import Path
+	from subprocess import check_output
+
+	metadata = check_output(["cargo", "metadata", "--offline", "--no-deps", "--format-version=1"])
+	for package in json.loads(metadata)["packages"]:
+	    if package["publish"] == []:
+	        continue
+	    root = Path(package["manifest_path"]).parent
+	    files = check_output(
+	        ["cargo", "package", "--offline", "--list", "--allow-dirty"], cwd=root, text=True
+	    ).splitlines()
+	    for name in ("LICENSE-MIT", "LICENSE-APACHE"):
+	        copy = root / name
+	        if copy.is_symlink() or copy.read_bytes() != Path(name).read_bytes():
+	            raise SystemExit(f"{copy} must be a copy of {name}")
+	        if name not in files:
+	            raise SystemExit(f"{copy} missing from cargo package --list")
+
 # The checks other than clippy.
 [private]
-check-static:
+check-static: check-licenses
 	quest check
 
 	# Local Markdown links and anchors must resolve; quest check covers quest/.
