@@ -42,7 +42,7 @@ val androidEnabled = providers.gradleProperty("android.enabled").orNull == "true
 val artifactSmokeEnabled = providers.gradleProperty("artifactSmoke").orNull == "true"
 
 plugins {
-    kotlin("multiplatform") version "2.4.21"
+    kotlin("multiplatform") version "2.5.0"
     id("com.vanniktech.maven.publish") version "0.37.0"
     // On the classpath for the Android types below; settings.gradle.kts pins the version.
     id("com.android.kotlin.multiplatform.library") apply false

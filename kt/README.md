@@ -18,7 +18,7 @@ dependencies {
 }
 ```
 
-The library is built with Kotlin 2.4, so consumers compile with Kotlin 2.3 or newer.
+The library is built with Kotlin 2.5, so consumers compile with Kotlin 2.4 or newer.
 Android consumers need `minSdk` 24 or higher.
 
 ## Echo client
