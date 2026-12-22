@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.7.0...web-transport-proto-v0.7.1) - 2026-12-22
+
+### Fixed
+
+- decode or refuse every complete capsule ([#703](https://github.com/moq-dev/web-transport/pull/703))
+
 ## [0.7.0](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.6.4...web-transport-proto-v0.7.0) - 2026-11-23
 
 ### Added
