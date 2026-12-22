@@ -38,12 +38,12 @@ impl Capsule {
         let typ = VarInt::decode(buf)?;
         let length = VarInt::decode(buf)?;
 
-        let mut payload = buf.take(length.into_inner() as usize);
-
         // Check declared length first - reject immediately if too large
-        if payload.limit() > MAX_FRAME_SIZE as usize {
+        if length.into_inner() > MAX_FRAME_SIZE {
             return Err(CapsuleError::MessageTooLong);
         }
+
+        let mut payload = buf.take(length.into_inner() as usize);
 
         // Then check if all declared bytes are buffered
         if payload.remaining() < payload.limit() {
@@ -186,14 +186,41 @@ impl From<std::io::Error> for CapsuleError {
     }
 }
 
+// The size of the capsule at the front of `buf`. While its type and length are incomplete,
+// a lower bound greater than `buf.len()`.
+fn capsule_size(mut buf: &[u8]) -> Result<usize, CapsuleError> {
+    // A varint's first byte gives its size.
+    let mut header = 0;
+    for _ in 0..2 {
+        let Some(first) = buf.get(header) else {
+            return Ok(header + 1);
+        };
+        header += 1 << (first >> 6);
+    }
+    if buf.len() < header {
+        return Ok(header);
+    }
+
+    VarInt::decode(&mut buf)?;
+    let length = VarInt::decode(&mut buf)?.into_inner();
+    if length > MAX_FRAME_SIZE {
+        return Err(CapsuleError::MessageTooLong);
+    }
+    Ok(header + length as usize)
+}
+
 /// Reads capsules from an HTTP/3 CONNECT stream where capsule protocol
 /// data is carried inside DATA frames (RFC 9297 Section 3.2).
 ///
 /// Handles capsules split across multiple DATA frames and multiple
-/// capsules within a single DATA frame.
+/// capsules within a single DATA frame. Buffers at most one capsule, and
+/// decodes it once its declared length has arrived.
 pub struct Http3CapsuleReader<S> {
     stream: S,
+    /// The start of the next capsule, never any byte past its end.
     buf: BytesMut,
+    /// Unread bytes in the current DATA frame.
+    frame: usize,
 }
 
 impl<S: AsyncRead + Unpin> Http3CapsuleReader<S> {
@@ -202,37 +229,48 @@ impl<S: AsyncRead + Unpin> Http3CapsuleReader<S> {
         Self {
             stream,
             buf: BytesMut::new(),
+            frame: 0,
         }
     }
 
     /// Read the next capsule. Returns `Ok(None)` on clean EOF.
+    ///
+    /// A complete capsule too short for its type is [`CapsuleError::UnexpectedEnd`].
     pub async fn read(&mut self) -> Result<Option<Capsule>, CapsuleError> {
         loop {
-            if !self.buf.is_empty() {
-                let mut slice = &self.buf[..];
-                match Capsule::decode(&mut slice) {
-                    Ok(capsule) => {
-                        self.buf.advance(self.buf.len() - slice.len());
-                        return Ok(Some(capsule));
-                    }
-                    Err(CapsuleError::UnexpectedEnd | CapsuleError::VarInt(_)) => {}
-                    Err(e) => return Err(e),
-                }
+            let size = capsule_size(&self.buf)?;
+            if self.buf.len() == size {
+                // The capsule is complete, so any error is final.
+                let capsule = Capsule::decode(&mut &self.buf[..])?;
+                self.buf.clear();
+                return Ok(Some(capsule));
             }
 
-            if !self.read_data_frame().await? {
+            if self.frame == 0 {
+                if self.next_data_frame().await? {
+                    continue;
+                }
                 return if self.buf.is_empty() {
                     Ok(None)
                 } else {
                     Err(CapsuleError::UnexpectedEnd)
                 };
             }
+
+            let len = self.frame.min(size - self.buf.len());
+            self.buf.reserve(len);
+            let mut limited = (&mut self.stream).take(len as u64);
+            let n = limited.read_buf(&mut self.buf).await?;
+            if n == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+            }
+            self.frame -= n;
         }
     }
 
-    /// Read the next HTTP/3 DATA frame into the buffer, skipping non-DATA frames.
+    /// Advance to the payload of the next HTTP/3 DATA frame, skipping non-DATA frames.
     /// Returns `false` on EOF.
-    async fn read_data_frame(&mut self) -> Result<bool, CapsuleError> {
+    async fn next_data_frame(&mut self) -> Result<bool, CapsuleError> {
         loop {
             let frame_type = match VarInt::read_optional(&mut self.stream).await {
                 Ok(Some(v)) => Frame(v),
@@ -242,26 +280,22 @@ impl<S: AsyncRead + Unpin> Http3CapsuleReader<S> {
             let len = VarInt::read(&mut self.stream)
                 .await
                 .map_err(|_| CapsuleError::UnexpectedEnd)?
-                .into_inner() as usize;
+                .into_inner();
 
-            if len > MAX_FRAME_SIZE as usize {
+            if len > MAX_FRAME_SIZE {
                 return Err(CapsuleError::MessageTooLong);
             }
 
             if frame_type != Frame::DATA {
-                let mut limited = (&mut self.stream).take(len as u64);
+                let mut limited = (&mut self.stream).take(len);
                 let n = tokio::io::copy(&mut limited, &mut tokio::io::sink()).await?;
-                if (n as usize) < len {
+                if n < len {
                     return Err(CapsuleError::UnexpectedEnd);
                 }
                 continue;
             }
 
-            if len > 0 {
-                let start = self.buf.len();
-                self.buf.resize(start + len, 0);
-                self.stream.read_exact(&mut self.buf[start..]).await?;
-            }
+            self.frame = len as usize;
             return Ok(true);
         }
     }
