@@ -97,7 +97,7 @@ jobs:
   release-native:
     if: github.repository_owner == 'moq-dev'
     runs-on: ubuntu-latest
-    needs: [build-native, release-pure-ts]
+    needs: build-native
     steps:
       - uses: actions/checkout@v7
 
