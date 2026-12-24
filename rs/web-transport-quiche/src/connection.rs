@@ -64,8 +64,8 @@ pub struct Connection {
     header_bi: Vec<u8>,
     header_datagram: Vec<u8>,
 
-    // Keep a reference to the settings and connect stream to avoid closing them until dropped.
-    _settings: Option<Arc<h3::Settings>>,
+    // Held only so our control stream stays open until dropped.
+    _control: Option<Arc<ez::SendStream>>,
 
     // The request and response that were sent and received.
     // Both are None for a raw QUIC session.
@@ -171,7 +171,11 @@ impl Connection {
         let response = connect.response.clone();
 
         // The capsule reader owns transport handles, never frontend ownership.
-        let reader = tokio::spawn(Self::run_closed(conn.clone(), connect));
+        // Every end of the capsule reader closes the connection, which ends the discard too.
+        let reader = tokio::spawn(futures::future::join(
+            Self::run_closed(conn.clone(), connect),
+            discard(settings.recv),
+        ));
         let drop = Arc::new(ConnectionDrop {
             conn: conn.clone(),
             reader: Some(reader.abort_handle()),
@@ -188,7 +192,7 @@ impl Connection {
             request: Some(request),
             response: Some(response),
             alpn: Default::default(),
-            _settings: Some(Arc::new(settings)),
+            _control: Some(Arc::new(settings.send)),
             open_uni: OpenUni::Idle,
             open_bi: OpenBi::Idle,
             parked_accept_uni: Parked::default(),
@@ -424,7 +428,7 @@ impl Connection {
             header_bi: Default::default(),
             header_datagram: Default::default(),
             accept: None,
-            _settings: None,
+            _control: None,
             request: None,
             response: None,
             alpn: Default::default(),
@@ -583,7 +587,7 @@ fn poll_accept<S, T>(
 type AcceptUni = dyn Stream<Item = Result<ez::RecvStream, ez::ConnectionError>> + Send;
 type AcceptBi =
     dyn Stream<Item = Result<(ez::SendStream, ez::RecvStream), ez::ConnectionError>> + Send;
-type PendingUni = dyn Future<Output = Result<(StreamUni, ez::RecvStream), SessionError>> + Send;
+type PendingUni = dyn Future<Output = Result<Option<ez::RecvStream>, SessionError>> + Send;
 type PendingBi =
     dyn Future<Output = Result<Option<(ez::SendStream, ez::RecvStream)>, SessionError>> + Send;
 
@@ -597,9 +601,6 @@ struct SessionAccept {
 struct Uni {
     incoming: Pin<Box<AcceptUni>>,
     pending: FuturesUnordered<Pin<Box<PendingUni>>>,
-    // Retain these critical HTTP/3 streams for the lifetime of the session.
-    qpack_encoder: Option<ez::RecvStream>,
-    qpack_decoder: Option<ez::RecvStream>,
 }
 
 struct Bi {
@@ -624,8 +625,6 @@ impl SessionAccept {
             uni: Bridge::new(Uni {
                 incoming: accept_uni,
                 pending: FuturesUnordered::new(),
-                qpack_encoder: None,
-                qpack_decoder: None,
             }),
             bi: Bridge::new(Bi {
                 incoming: accept_bi,
@@ -652,7 +651,7 @@ impl SessionAccept {
             }
 
             // Poll the list of pending streams.
-            let (typ, recv) = match state.pending.poll_next_unpin(cx) {
+            let res = match state.pending.poll_next_unpin(cx) {
                 Poll::Ready(Some(Ok(res))) => res,
                 Poll::Ready(Some(Err(err))) => {
                     // Ignore the error, the stream was probably reset early.
@@ -662,49 +661,48 @@ impl SessionAccept {
                 Poll::Ready(None) | Poll::Pending => return Poll::Pending,
             };
 
-            // Decide if we keep looping based on the type.
-            match typ {
-                StreamUni::WEBTRANSPORT => {
-                    let recv = RecvStream::new(recv);
-                    return Poll::Ready(Ok(recv));
-                }
-                StreamUni::QPACK_DECODER => {
-                    state.qpack_decoder = Some(recv);
-                }
-                StreamUni::QPACK_ENCODER => {
-                    state.qpack_encoder = Some(recv);
-                }
-                _ => {
-                    // ignore unknown streams
-                    tracing::debug!("ignoring unknown unidirectional stream: {typ:?}");
-                }
+            if let Some(recv) = res {
+                let recv = RecvStream::new(recv);
+                return Poll::Ready(Ok(recv));
             }
+
+            // Keep looping if it's a stream we want to ignore.
         })
     }
 
-    // Reads the stream header, returning the stream type.
+    // Reads the stream header, returning Some if it's a WebTransport stream. The peer's QPACK
+    // streams are discarded until they end, so they stay pending for the session's life.
     async fn decode_uni(
         mut recv: ez::RecvStream,
         expected_session: VarInt,
-    ) -> Result<(StreamUni, ez::RecvStream), SessionError> {
+    ) -> Result<Option<ez::RecvStream>, SessionError> {
         // Read the VarInt at the start of the stream.
         let typ = VarInt::read(&mut recv)
             .await
             .map_err(|_| SessionError::Unknown)?;
         let typ = StreamUni(typ);
 
-        if typ == StreamUni::WEBTRANSPORT {
-            // Read the session_id and validate it
-            let session_id = VarInt::read(&mut recv)
-                .await
-                .map_err(|_| SessionError::Unknown)?;
-            if session_id != expected_session {
-                return Err(SessionError::Unknown);
+        match typ {
+            StreamUni::WEBTRANSPORT => {}
+            StreamUni::QPACK_ENCODER | StreamUni::QPACK_DECODER => {
+                discard(recv).await;
+                return Ok(None);
+            }
+            _ => {
+                tracing::debug!("ignoring unknown unidirectional stream: {typ:?}");
+                return Ok(None);
             }
         }
 
-        // We need to keep a reference to the qpack streams if the endpoint (incorrectly) creates them, so return everything.
-        Ok((typ, recv))
+        // Read the session ID and validate it.
+        let session_id = VarInt::read(&mut recv)
+            .await
+            .map_err(|_| SessionError::Unknown)?;
+        if session_id != expected_session {
+            return Err(SessionError::Unknown);
+        }
+
+        Ok(Some(recv))
     }
 
     fn poll_accept_bi(
@@ -773,6 +771,15 @@ impl SessionAccept {
 
         Ok(Some((send, recv)))
     }
+}
+
+// Read a critical HTTP/3 stream to its end, discarding it. We advertise no QPACK dynamic table
+// and act on no control frame after SETTINGS, but dropping the stream would send STOP_SENDING,
+// which the peer must treat as a connection error, and leaving it unread would hold a whole
+// receive window of the peer's data for the life of the session.
+async fn discard(mut recv: ez::RecvStream) {
+    // The driver keeps queueing up to this much ahead of us, so it must stay finite.
+    while let Ok(Some(_)) = recv.read_chunk(32 * 1024).await {}
 }
 
 impl web_transport_trait::poll::Session for Connection {
@@ -929,6 +936,11 @@ mod tests {
     const TIMEOUT: Duration = Duration::from_secs(10);
 
     async fn pair() -> Result<(ez::Connection, ez::Connection)> {
+        pair_with(ez::Settings::default()).await
+    }
+
+    /// [`pair`], with the client using `settings`.
+    async fn pair_with(mut settings: ez::Settings) -> Result<(ez::Connection, ez::Connection)> {
         let rcgen::CertifiedKey { cert, signing_key } =
             rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
         let chain = vec![rustls_pki_types::CertificateDer::from(cert.der().to_vec())];
@@ -939,7 +951,6 @@ mod tests {
             .with_bind((Ipv4Addr::LOCALHOST, 0))?
             .with_single_cert(chain, key)?;
         let port = server.local_addrs()[0].port();
-        let mut settings = ez::Settings::default();
         settings.verify_peer = false;
         let client = ez::ClientBuilder::new()
             .with_bind((Ipv4Addr::LOCALHOST, 0))?
@@ -981,7 +992,11 @@ mod tests {
     }
 
     async fn http_pair() -> Result<HttpPair> {
-        let (client, peer) = pair().await?;
+        http_pair_with(ez::Settings::default()).await
+    }
+
+    async fn http_pair_with(settings: ez::Settings) -> Result<HttpPair> {
+        let (client, peer) = pair_with(settings).await?;
         let url = url::Url::parse("https://localhost/")?;
         let (session, (settings, connect)) = timeout(TIMEOUT, async {
             tokio::try_join!(Connection::connect(client.clone(), url), async {
@@ -998,6 +1013,63 @@ mod tests {
             _settings: settings,
             _connect: connect,
         })
+    }
+
+    // Quiche grows a stream's window as it is read, but never past this.
+    const WINDOW: u64 = 4096;
+
+    fn small_window() -> ez::Settings {
+        let mut settings = ez::Settings::default();
+        settings.initial_max_stream_data_uni = WINDOW;
+        settings.max_stream_window = WINDOW;
+        settings
+    }
+
+    /// Write several windows, which only completes if the session keeps reading. More than
+    /// the send buffer, so buffered bytes cannot pass for delivered ones.
+    async fn flood(stream: &mut ez::SendStream, name: &str) -> Result<()> {
+        let mut written = 0;
+        while written < 256 * WINDOW as usize {
+            written += timeout(TIMEOUT, stream.write(&[0; 1024]))
+                .await
+                .with_context(|| format!("{name} stream held unread after {written} bytes"))??;
+        }
+        Ok(())
+    }
+
+    /// The session reads the peer's control stream for its whole life, even while the
+    /// application accepts nothing.
+    #[tokio::test]
+    async fn drains_peer_control_stream() -> Result<()> {
+        let mut pair = http_pair_with(small_window()).await?;
+        flood(&mut pair._settings.send, "control").await?;
+        assert!(!pair.native.is_closed());
+        Ok(())
+    }
+
+    /// An application that accepts streams also drains the QPACK streams it never sees.
+    #[tokio::test]
+    async fn drains_peer_qpack_streams() -> Result<()> {
+        let pair = http_pair_with(small_window()).await?;
+        let mut streams = Vec::new();
+        for typ in [0x02, 0x03] {
+            let mut stream = pair.peer.open_uni().await?;
+            stream.write_all(&[typ]).await?;
+            streams.push(stream);
+        }
+        let writes = async {
+            for stream in &mut streams {
+                flood(stream, "QPACK").await?;
+            }
+            anyhow::Ok(())
+        };
+        tokio::select! {
+            biased;
+            res = writes => res?,
+            res = pair.session.accept_uni() => anyhow::bail!("accepted a QPACK stream: {:?}", res.map(drop)),
+        }
+        assert!(!pair.native.is_closed());
+        Ok(())
     }
 
     #[tokio::test]

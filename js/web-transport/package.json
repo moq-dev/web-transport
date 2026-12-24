@@ -1,6 +1,6 @@
 {
 	"name": "@moq/web-transport",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "WebTransport polyfill for Node.js via QUIC/HTTP3",
 	"type": "module",
 	"license": "(MIT OR Apache-2.0)",
@@ -45,11 +45,11 @@
 		"typescript": "7.1.1-rc"
 	},
 	"optionalDependencies": {
-		"@moq/web-transport-darwin-x64": "0.2.0",
-		"@moq/web-transport-darwin-arm64": "0.2.0",
-		"@moq/web-transport-win32-x64-msvc": "0.2.0",
-		"@moq/web-transport-linux-x64-gnu": "0.2.0",
-		"@moq/web-transport-linux-arm64-gnu": "0.2.0"
+		"@moq/web-transport-darwin-x64": "0.2.1",
+		"@moq/web-transport-darwin-arm64": "0.2.1",
+		"@moq/web-transport-win32-x64-msvc": "0.2.1",
+		"@moq/web-transport-linux-x64-gnu": "0.2.1",
+		"@moq/web-transport-linux-arm64-gnu": "0.2.1"
 	},
 	"keywords": [
 		"webtransport",
