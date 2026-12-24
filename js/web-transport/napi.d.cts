@@ -44,8 +44,16 @@ export declare class NapiRecvStream {
 export declare class NapiRequest {
 	/** Get the URL of the CONNECT request. */
 	get url(): Promise<string>;
-	/** Accept the session with 200 OK. */
-	ok(): Promise<NapiSession>;
+	/** The subprotocols the client offered, in its order of preference. */
+	get protocols(): Array<string>;
+	/** The client's address when the request arrived. */
+	get remoteAddress(): NapiSocketAddress;
+	/**
+	 * Accept the session with 200 OK, selecting a subprotocol if given.
+	 *
+	 * Selecting a subprotocol the client did not offer fails without consuming the request.
+	 */
+	ok(options?: NapiAcceptOptions | undefined | null): Promise<NapiSession>;
 	/** Reject the session with the given HTTP status code. */
 	reject(status: number): Promise<void>;
 }
@@ -85,6 +93,8 @@ export declare class NapiServer {
 		keyPem: Buffer,
 		options?: NapiServerOptions | undefined | null,
 	): NapiServer;
+	/** The bound address, which stays readable after the server closes. */
+	get localAddress(): NapiSocketAddress;
 	/** Accept the next incoming WebTransport session request. */
 	accept(): Promise<NapiRequest | null>;
 	/** Close the server, stopping it from accepting new connections. */
@@ -95,6 +105,8 @@ export declare class NapiServer {
 export declare class NapiSession {
 	/** The subprotocol selected by the server during WT-Available-Protocols negotiation. */
 	get protocol(): string | null;
+	/** The peer's current address, which changes if the connection migrates. */
+	get remoteAddress(): NapiSocketAddress;
 	/** Accept an incoming unidirectional stream. */
 	acceptUni(): Promise<NapiRecvStream>;
 	/** Accept an incoming bidirectional stream. */
@@ -115,6 +127,12 @@ export declare class NapiSession {
 	close(code: number, reason: string): void;
 	/** Wait for normal closure with its application details, or reject on a connection failure. */
 	closed(): Promise<NapiCloseInfo>;
+}
+
+/** Options for accepting a WebTransport session request. */
+export interface NapiAcceptOptions {
+	/** Subprotocol to select, which the client must have offered. Omitted selects none. */
+	protocol?: string;
 }
 
 /** Options for creating a WebTransport client. */
@@ -174,6 +192,14 @@ export interface NapiServerOptions {
 	 * idle connection open when shorter than the idle timeout. Omitted or 0 sends none.
 	 */
 	keepAliveInterval?: number;
+}
+
+/** The address of a UDP socket. */
+export interface NapiSocketAddress {
+	/** IP address, without brackets for IPv6. */
+	host: string;
+	/** UDP port. */
+	port: number;
 }
 
 /**

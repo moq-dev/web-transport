@@ -44,9 +44,8 @@ beforeAll(async () => {
 		`session-peer${process.platform === "win32" ? ".exe" : ""}`,
 	);
 
-	const port = await freePort();
-	const server = Server.bind(`127.0.0.1:${port}`, pem, pem);
-	url = `https://127.0.0.1:${port}`;
+	const server = Server.bind("127.0.0.1:0", pem, pem);
+	url = `https://127.0.0.1:${server.localAddress.port}`;
 
 	void (async () => {
 		for (;;) {
@@ -59,14 +58,6 @@ beforeAll(async () => {
 		}
 	})();
 });
-
-async function freePort(): Promise<number> {
-	const socket = createSocket("udp4");
-	await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
-	const { port } = socket.address();
-	await new Promise<void>((resolve) => socket.close(resolve));
-	return port;
-}
 
 async function connect(): Promise<{ client: Session; peer: Session }> {
 	const client = new Session(url, { serverCertificateDisableVerify: true });
@@ -504,3 +495,161 @@ test("Node retains an awaited read and pipe through collection", async () => {
 		await child.exited;
 	}
 });
+
+// A server of its own, for tests that decide how each request is answered.
+async function connecting(protocols?: string[], addr = "127.0.0.1:0") {
+	const server = Server.bind(addr, pem, pem);
+	const { host, port } = server.localAddress;
+	const client = new Session(`https://${host.includes(":") ? `[${host}]` : host}:${port}`, {
+		serverCertificateDisableVerify: true,
+		protocols,
+	});
+	const request = await server.accept();
+	if (!request) throw new Error("no request");
+	return { server, client, request };
+}
+
+for (const host of ["127.0.0.1", "::1"]) {
+	test(`localAddress reports an ephemeral ${host} bind while accepting and after close`, async () => {
+		const server = Server.bind(host.includes(":") ? `[${host}]:0` : `${host}:0`, pem, pem);
+		const address = server.localAddress;
+		expect(address).toEqual({ host, port: expect.any(Number) });
+		expect(address.port).toBeGreaterThan(0);
+		const accepting = server.accept();
+		// Let the native accept park while holding the server.
+		await new Promise(setImmediate);
+		expect(server.localAddress).toEqual(address);
+		server.close();
+		expect(await accepting).toBeNull();
+		expect(server.localAddress).toEqual(address);
+	});
+
+	test(`remoteAddress identifies both peers over ${host}`, async () => {
+		const { server, client, request } = await connecting(
+			undefined,
+			host.includes(":") ? `[${host}]:0` : `${host}:0`,
+		);
+		try {
+			expect(client.remoteAddress).toBeUndefined();
+			const remote = request.remoteAddress;
+			expect(remote).toEqual({ host, port: expect.any(Number) });
+			expect(remote.port).not.toBe(server.localAddress.port);
+			const peer = await request.ok();
+			await client.ready;
+			expect(request.remoteAddress).toEqual(remote);
+			expect(peer.remoteAddress).toEqual(remote);
+			// The client's dual-stack socket reports an IPv4 server as an IPv4-mapped address.
+			expect(client.remoteAddress?.host.replace("::ffff:", "")).toBe(host);
+			expect(client.remoteAddress?.port).toBe(server.localAddress.port);
+
+			client.close();
+			await Promise.all([client.closed, peer.closed]);
+			expect(peer.remoteAddress).toEqual(remote);
+		} finally {
+			client.close();
+			server.close();
+		}
+	});
+}
+
+test("session.remoteAddress follows a connection migration while request.remoteAddress does not", async () => {
+	const server = Server.bind("127.0.0.1:0", pem, pem);
+	// Relay the client through one socket, then another, so the server sees its address change.
+	const front = createSocket("udp4");
+	const paths = [createSocket("udp4"), createSocket("udp4")];
+	let client: Session | undefined;
+	try {
+		for (const socket of [front, ...paths]) {
+			await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
+		}
+		let [path] = paths;
+		let clientPort = 0;
+		front.on("message", (data, remote) => {
+			clientPort = remote.port;
+			path.send(data, server.localAddress.port, "127.0.0.1");
+		});
+		for (const socket of paths) socket.on("message", (data) => front.send(data, clientPort, "127.0.0.1"));
+
+		client = new Session(`https://127.0.0.1:${front.address().port}`, { serverCertificateDisableVerify: true });
+		const request = await server.accept();
+		if (!request) throw new Error("no request");
+		const peer = await request.ok();
+		await client.ready;
+		const before = { host: "127.0.0.1", port: paths[0].address().port };
+		expect(peer.remoteAddress).toEqual(before);
+
+		path = paths[1];
+		const writer = (await client.createUnidirectionalStream()).getWriter();
+		await writer.write(new Uint8Array([1]));
+		await peer.incomingUnidirectionalStreams.getReader().read();
+		expect(peer.remoteAddress).toEqual({ host: "127.0.0.1", port: paths[1].address().port });
+		expect(request.remoteAddress).toEqual(before);
+
+		client.close();
+		await peer.closed;
+	} finally {
+		client?.close();
+		server.close();
+		for (const socket of [front, ...paths]) await new Promise<void>((resolve) => socket.close(resolve));
+	}
+});
+
+test("a server reads the offered protocols in order and selects one", async () => {
+	const { server, client, request } = await connecting(["first", "second"]);
+	try {
+		expect(request.protocols).toEqual(["first", "second"]);
+		const peer = await request.ok({ protocol: "second" });
+		await client.ready;
+		expect(peer.protocol).toBe("second");
+		expect(client.protocol).toBe("second");
+		expect(request.protocols).toEqual(["first", "second"]);
+	} finally {
+		client.close();
+		server.close();
+	}
+});
+
+for (const [name, protocols, options] of [
+	["ok() without options", ["first"], undefined],
+	["ok({}) without a protocol", ["first"], {}],
+	["ok() without an offer", undefined, undefined],
+] as const) {
+	test(`${name} selects no protocol`, async () => {
+		const { server, client, request } = await connecting(protocols && [...protocols]);
+		try {
+			expect(request.protocols).toEqual([...(protocols ?? [])]);
+			const peer = await request.ok(options);
+			await client.ready;
+			expect(peer.protocol).toBe("");
+			expect(client.protocol).toBe("");
+		} finally {
+			client.close();
+			server.close();
+		}
+	});
+}
+
+for (const retry of ["reject", "ok"] as const) {
+	test(`selecting an unoffered protocol leaves the request open to ${retry}()`, async () => {
+		const { server, client, request } = await connecting(["offered"]);
+		try {
+			const remote = request.remoteAddress;
+			await expect(request.ok({ protocol: "unoffered" })).rejects.toThrow("was not offered by the client");
+			if (retry === "ok") {
+				const peer = await request.ok({ protocol: "offered" });
+				await client.ready;
+				expect(peer.protocol).toBe("offered");
+			} else {
+				const failed = rejection(client.ready);
+				await request.reject(406);
+				expect((await failed).source).toBe("session");
+			}
+			expect(request.protocols).toEqual(["offered"]);
+			expect(request.remoteAddress).toEqual(remote);
+			await expect(request.ok()).rejects.toThrow("request already consumed");
+		} finally {
+			client.close();
+			server.close();
+		}
+	});
+}

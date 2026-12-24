@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createSocket } from "node:dgram";
 import { setTimeout as sleep } from "node:timers/promises";
 import Session, { Server, type ServerOptions, type SessionOptions, WebTransportError } from "../../src/index.ts";
 
@@ -20,17 +19,9 @@ const pem = execFileSync("openssl", [
 	"-",
 ]);
 
-async function freePort(): Promise<number> {
-	const socket = createSocket("udp4");
-	await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
-	const { port } = socket.address();
-	await new Promise<void>((resolve) => socket.close(resolve));
-	return port;
-}
-
 async function connect(serverOptions: ServerOptions | undefined, clientOptions: SessionOptions) {
-	const port = await freePort();
-	const server = Server.bind(`127.0.0.1:${port}`, pem, pem, serverOptions);
+	const server = Server.bind("127.0.0.1:0", pem, pem, serverOptions);
+	const { port } = server.localAddress;
 	const accepting = server.accept();
 	const client = new Session(`https://127.0.0.1:${port}`, { serverCertificateDisableVerify: true, ...clientOptions });
 	const request = await accepting;

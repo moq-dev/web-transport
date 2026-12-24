@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createSocket } from "node:dgram";
 import { readFile } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import Session, { Server } from "@moq/web-transport";
@@ -8,27 +7,32 @@ const [mode, certPath, keyPath] = process.argv.slice(2);
 assert.ok(mode === "natural" || mode === "forced");
 assert.ok(!process.versions.bun, "the package must run under Node");
 
-// Reserve an OS-selected UDP port, then hand it to the public server API, which
-// does not expose the address selected by bind(...:0).
-const socket = createSocket("udp4");
-const port = await new Promise((resolve, reject) => {
-	socket.once("error", reject);
-	socket.bind(0, "127.0.0.1", () => resolve(socket.address().port));
-});
-await new Promise((resolve) => socket.close(resolve));
-
-const server = Server.bind(`127.0.0.1:${port}`, await readFile(certPath), await readFile(keyPath));
+const server = Server.bind("127.0.0.1:0", await readFile(certPath), await readFile(keyPath));
+const { host, port } = server.localAddress;
+assert.equal(host, "127.0.0.1");
+assert.notEqual(port, 0);
 let client;
 let peer;
 try {
 	console.log(`${mode}: connecting through the installed package`);
 	const accepting = server.accept();
-	client = new Session(`https://127.0.0.1:${port}/runtime`, { serverCertificateDisableVerify: true });
+	client = new Session(`https://127.0.0.1:${port}/runtime`, {
+		serverCertificateDisableVerify: true,
+		protocols: ["first", "second"],
+	});
+	assert.equal(client.remoteAddress, undefined);
 	const request = await accepting;
 	assert.ok(request, "the server must receive the connection");
 	assert.equal(new URL(await request.url).pathname, "/runtime");
-	peer = await request.ok();
+	assert.deepEqual(request.protocols, ["first", "second"]);
+	await assert.rejects(request.ok({ protocol: "third" }), /not offered/);
+	peer = await request.ok({ protocol: "second" });
 	await Promise.all([client.ready, peer.ready]);
+	assert.equal(client.protocol, "second");
+	assert.equal(peer.protocol, "second");
+	assert.equal(client.remoteAddress.port, port);
+	assert.deepEqual(peer.remoteAddress, request.remoteAddress);
+	console.log(`${mode}: subprotocol and addresses passed`);
 
 	const incomingClient = client.incomingUnidirectionalStreams.getReader();
 	const incomingPeer = peer.incomingUnidirectionalStreams.getReader();

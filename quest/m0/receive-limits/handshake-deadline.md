@@ -48,10 +48,8 @@ Handshakes in `Server::accept` currently run inside `FuturesUnordered` and only 
 ### Overlap with parallel work
 
 - Overlaps with [Bound default connection receive window](/quest/m0/receive-limits/connection-window.md) in `rs/web-transport-quinn/src/server.rs`, `rs/web-transport-noq/src/server.rs`, `rs/web-transport-node/src/lib.rs`, `rs/web-transport-ffi/src/server.rs`, and the crate/binding READMEs. Both quests run in parallel without `## Required`; whichever lands second merges `main` and preserves both changes.
-- Also overlaps in `rs/web-transport-node/src/lib.rs`, `js/web-transport/src/server.ts`, `js/web-transport/napi.cjs`, and `js/web-transport/napi.d.cts` with [Expose server subprotocols and socket addresses in @moq/web-transport](/quest/m1/js-server-protocols-addresses.md).
 
 ## Related
 
 - [Bound default connection receive window](/quest/m0/receive-limits/connection-window.md) - parallel half of [#709](https://github.com/moq-dev/web-transport/issues/709); overlaps server builders, option types, and READMEs
 - [Bound server handshakes and connection receive windows](/quest/m0/receive-limits/README.md) - epic owning `## Closes` for [#709](https://github.com/moq-dev/web-transport/issues/709)
-- [Expose server subprotocols and socket addresses in @moq/web-transport](/quest/m1/js-server-protocols-addresses.md) - also edits `rs/web-transport-node/src/lib.rs`, `js/web-transport/src/server.ts`, and generated NAPI files

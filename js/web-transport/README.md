@@ -101,7 +101,7 @@ while (true) {
 	const url = await request.url;
 	console.log("incoming session:", url);
 
-	const session = await request.ok(); // or request.reject(404)
+	const session = await request.ok(); // or await request.reject(404)
 
 	// Use the standard W3C WebTransport API from here on
 	handleSession(session);
@@ -113,6 +113,38 @@ while (true) {
 ```ts
 const server = Server.bind("[::]:4443", cert, key, { keepAliveInterval: 10_000 });
 ```
+
+### Selecting a subprotocol
+
+`request.protocols` lists the subprotocols the client offered, in its order of preference, and is empty when it offered none. Pass one of them to `ok()` to select it, or omit it to select none:
+
+```ts
+const protocol = request.protocols.find((offered) => supported.has(offered));
+if (!protocol) {
+	await request.reject(400);
+} else {
+	const session = await request.ok({ protocol });
+	console.log(session.protocol); // the selected protocol, on both peers
+}
+```
+
+Selecting a protocol the client did not offer rejects and leaves the request pending, so you can still accept or reject it.
+
+### Addresses
+
+Addresses are `{ host, port }` objects. `host` is an IP address without brackets for IPv6. A dual-stack socket such as `[::]:4443` reports IPv4 peers as IPv4-mapped addresses like `::ffff:192.0.2.1`.
+
+```ts
+const server = Server.bind("127.0.0.1:0", cert, key);
+console.log(server.localAddress); // { host: "127.0.0.1", port: 54321 }, with the port the system chose
+
+const request = await server.accept();
+console.log(request?.remoteAddress); // the client's address when the request arrived
+```
+
+`session.remoteAddress` is the peer's current address, which changes if the QUIC connection migrates. On a client it is `undefined` until `session.ready` resolves. `server.localAddress` stays readable after the server closes, as do `request.protocols` and `request.remoteAddress` after the request is accepted or rejected.
+
+### Stopping the server
 
 `server.close()` is synchronous and safe to call repeatedly. Pending and future
 `accept()` calls resolve to `null`; sessions already accepted remain open until

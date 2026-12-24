@@ -1,6 +1,6 @@
 import napi from "../napi.cjs";
 import { Request } from "./request.ts";
-import type { TransportOptions } from "./session.ts";
+import type { SocketAddress, TransportOptions } from "./session.ts";
 
 /** Options for {@link Server.bind}. */
 export type ServerOptions = TransportOptions;
@@ -18,6 +18,11 @@ export class Server {
 	/** Bind a server to `addr`, serving the PEM-encoded certificate chain and private key. */
 	static bind(addr: string, certPem: Buffer, keyPem: Buffer, options?: ServerOptions): Server {
 		return new Server(NapiServer.bind(addr, certPem, keyPem, options));
+	}
+
+	/** The bound address, including the port chosen when binding port 0. Stays readable after `close()`. */
+	get localAddress(): SocketAddress {
+		return this.#inner.localAddress;
 	}
 
 	/** Wait for the next request, returning null when the listener closes. */

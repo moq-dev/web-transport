@@ -50,10 +50,8 @@ Build a rerunnable, report-only Rust measurement harness (e.g., an `#[ignore]` t
 ### Overlap with parallel work
 
 - Overlaps with [Bound server handshake deadline](/quest/m0/receive-limits/handshake-deadline.md) in `rs/web-transport-quinn/src/server.rs`, `rs/web-transport-noq/src/server.rs`, `rs/web-transport-node/src/lib.rs`, `rs/web-transport-ffi/src/server.rs`, and the crate/binding READMEs. Both quests run in parallel without `## Required`; whichever lands second merges `main` and preserves both changes.
-- Also overlaps in `rs/web-transport-node/src/lib.rs` with [Expose server subprotocols and socket addresses in @moq/web-transport](/quest/m1/js-server-protocols-addresses.md).
 
 ## Related
 
 - [Bound server handshake deadline](/quest/m0/receive-limits/handshake-deadline.md) - parallel half of [#709](https://github.com/moq-dev/web-transport/issues/709); overlaps server builders, option types, and READMEs
 - [Bound server handshakes and connection receive windows](/quest/m0/receive-limits/README.md) - epic owning `## Closes` for [#709](https://github.com/moq-dev/web-transport/issues/709)
-- [Expose server subprotocols and socket addresses in @moq/web-transport](/quest/m1/js-server-protocols-addresses.md) - also edits `rs/web-transport-node/src/lib.rs`

@@ -225,10 +225,44 @@ fn millis(name: &str, ms: f64) -> Result<Option<std::time::Duration>> {
     Ok((ms != 0.0).then(|| std::time::Duration::from_millis(ms as u64)))
 }
 
+/// The address of a UDP socket.
+#[napi(object)]
+#[derive(Clone)]
+pub struct NapiSocketAddress {
+    /// IP address, without brackets for IPv6.
+    pub host: String,
+    /// UDP port.
+    pub port: u16,
+}
+
+impl From<std::net::SocketAddr> for NapiSocketAddress {
+    fn from(addr: std::net::SocketAddr) -> Self {
+        Self {
+            host: addr.ip().to_string(),
+            port: addr.port(),
+        }
+    }
+}
+
 /// A WebTransport server that accepts incoming sessions.
 #[napi]
 pub struct NapiServer {
     inner: Arc<ServerState>,
+    // Outside the state's lock, which a pending accept holds.
+    local_address: NapiSocketAddress,
+}
+
+impl NapiServer {
+    fn new(server: web_transport_quinn::Server) -> Result<Self> {
+        let local_address = server.local_addr().map_err(reason)?.into();
+        Ok(Self {
+            inner: Arc::new(ServerState {
+                server: Mutex::new(Some(server)),
+                closed: watch::channel(false).0,
+            }),
+            local_address,
+        })
+    }
 }
 
 struct ServerState {
@@ -286,13 +320,14 @@ impl NapiServer {
                 .with_certificate(certs, key)
                 .map_err(reason)?;
 
-            Ok(Self {
-                inner: Arc::new(ServerState {
-                    server: Mutex::new(Some(server)),
-                    closed: watch::channel(false).0,
-                }),
-            })
+            Self::new(server)
         })
+    }
+
+    /// The bound address, which stays readable after the server closes.
+    #[napi(getter)]
+    pub fn local_address(&self) -> NapiSocketAddress {
+        self.local_address.clone()
     }
 
     /// Accept the next incoming WebTransport session request.
@@ -314,9 +349,7 @@ impl NapiServer {
         Ok(inner
             .finish_accept(guard, request)
             .await
-            .map(|request| NapiRequest {
-                inner: Arc::new(Mutex::new(Some(request))),
-            }))
+            .map(NapiRequest::new))
     }
 
     /// Close the server, stopping it from accepting new connections.
@@ -471,12 +504,7 @@ mod server_tests {
             .with_addr("127.0.0.1:0".parse().unwrap())
             .with_certificate(vec![cert.cert.der().clone()], key)
             .unwrap();
-        NapiServer {
-            inner: Arc::new(ServerState {
-                server: Mutex::new(Some(server)),
-                closed: watch::channel(false).0,
-            }),
-        }
+        NapiServer::new(server).unwrap()
     }
 
     #[tokio::test]
@@ -545,6 +573,28 @@ mod server_tests {
 pub struct NapiRequest {
     // Option so we can take it in ok()/reject() which consume the Request.
     inner: Arc<Mutex<Option<web_transport_quinn::Request>>>,
+    // Copied out of the request, so they stay readable once it is consumed.
+    protocols: Vec<String>,
+    remote_address: NapiSocketAddress,
+}
+
+impl NapiRequest {
+    fn new(request: web_transport_quinn::Request) -> Self {
+        Self {
+            protocols: request.protocols.clone(),
+            remote_address: request.conn().remote_address().into(),
+            inner: Arc::new(Mutex::new(Some(request))),
+        }
+    }
+}
+
+/// Options for accepting a WebTransport session request.
+#[napi(object)]
+#[derive(Default)]
+#[non_exhaustive]
+pub struct NapiAcceptOptions {
+    /// Subprotocol to select, which the client must have offered. Omitted selects none.
+    pub protocol: Option<String>,
 }
 
 #[napi]
@@ -560,16 +610,40 @@ impl NapiRequest {
         Ok(request.url.to_string())
     }
 
-    /// Accept the session with 200 OK.
+    /// The subprotocols the client offered, in its order of preference.
+    #[napi(getter)]
+    pub fn protocols(&self) -> Vec<String> {
+        self.protocols.clone()
+    }
+
+    /// The client's address when the request arrived.
+    #[napi(getter)]
+    pub fn remote_address(&self) -> NapiSocketAddress {
+        self.remote_address.clone()
+    }
+
+    /// Accept the session with 200 OK, selecting a subprotocol if given.
+    ///
+    /// Selecting a subprotocol the client did not offer fails without consuming the request.
     #[napi]
-    pub async fn ok(&self) -> Result<NapiSession> {
+    pub async fn ok(&self, options: Option<NapiAcceptOptions>) -> Result<NapiSession> {
+        let mut response = web_transport_quinn::proto::ConnectResponse::default();
+        if let Some(protocol) = options.and_then(|options| options.protocol) {
+            if !self.protocols.contains(&protocol) {
+                return Err(Error::new(
+                    Status::InvalidArg,
+                    format!("protocol {protocol:?} was not offered by the client"),
+                ));
+            }
+            response = response.with_protocol(protocol);
+        }
         let inner = self.inner.clone();
         let request = inner
             .lock()
             .await
             .take()
             .ok_or_else(|| Error::from_reason("request already consumed"))?;
-        let session = request.ok().await.map_err(reason)?;
+        let session = request.respond(response).await.map_err(reason)?;
         Ok(NapiSession::new(session))
     }
 
@@ -688,6 +762,12 @@ impl NapiSession {
     #[napi(getter)]
     pub fn protocol(&self) -> Option<String> {
         self.inner.protocol().map(str::to_string)
+    }
+
+    /// The peer's current address, which changes if the connection migrates.
+    #[napi(getter)]
+    pub fn remote_address(&self) -> NapiSocketAddress {
+        self.inner.remote_address().into()
     }
 
     /// Accept an incoming unidirectional stream.

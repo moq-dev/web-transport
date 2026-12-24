@@ -50,6 +50,14 @@ function wrapSendStream(send: NapiSendStream): WritableStream<Uint8Array> {
 	});
 }
 
+/** The address of a UDP socket. */
+export interface SocketAddress {
+	/** IP address, without brackets for IPv6. */
+	host: string;
+	/** UDP port. */
+	port: number;
+}
+
 /** QUIC idle timeout and keep-alive settings, in milliseconds, for a client or server. */
 export interface TransportOptions {
 	/**
@@ -226,6 +234,11 @@ export default class Session implements WebTransport {
 	/** Negotiated application protocol, or an empty string if none was selected. */
 	get protocol(): string {
 		return this.#session?.protocol ?? "";
+	}
+
+	/** The peer's current address, which changes if the connection migrates. Undefined until a client is ready. */
+	get remoteAddress(): SocketAddress | undefined {
+		return this.#session?.remoteAddress;
 	}
 
 	/** Bidirectional streams opened by the peer. */

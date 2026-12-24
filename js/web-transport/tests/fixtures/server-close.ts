@@ -18,11 +18,8 @@ const pem = execFileSync("openssl", [
 	"-keyout",
 	"-",
 ]);
-const socket = createSocket("udp4");
-await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
-const { port } = socket.address();
-await new Promise<void>((resolve) => socket.close(resolve));
-const server = Server.bind(`127.0.0.1:${port}`, pem, pem);
+const server = Server.bind("127.0.0.1:0", pem, pem);
+const { port } = server.localAddress;
 const peerReady = Promise.withResolvers<Session>();
 let result: Request | null | undefined;
 const loop = (async () => {
