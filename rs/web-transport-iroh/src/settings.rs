@@ -28,12 +28,11 @@ pub enum SettingsError {
 /// Maintains the HTTP/3 control stream by holding references to the send/recv streams.
 #[derive(Debug)]
 pub struct Settings {
-    // A reference to the send/recv stream, so we don't close it until dropped.
+    // Held only so our control stream stays open until dropped.
     #[allow(dead_code)]
-    send: endpoint::SendStream,
-
-    #[allow(dead_code)]
-    recv: endpoint::RecvStream,
+    pub(crate) send: endpoint::SendStream,
+    // The session keeps reading this, so what the peer sends after SETTINGS is not held.
+    pub(crate) recv: endpoint::RecvStream,
 }
 
 impl Settings {

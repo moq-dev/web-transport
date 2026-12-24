@@ -57,9 +57,7 @@ pub fn default_provider() -> Result<Provider, UnsupportedCpu> {
     if let Some(provider) = CryptoProvider::get_default().cloned() {
         return Ok(provider);
     }
-    rind_rustls::default_provider()
-        .map(Arc::new)
-        .map_err(|e| UnsupportedCpu(e.to_string()))
+    Ok(Arc::new(rind_rustls::default_provider()))
 }
 
 /// Creates endpoint configuration with a fresh rind stateless-reset key.

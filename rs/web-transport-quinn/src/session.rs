@@ -51,7 +51,7 @@ struct Close {
     // Drop only after the synchronous close, so an implicit FIN cannot race it.
     send: Option<quinn::SendStream>,
     // HTTP/3 control and accepted QPACK streams must survive through graceful close.
-    _settings: Option<Arc<Settings>>,
+    _control: Option<Arc<quinn::SendStream>>,
     _accept: Option<Arc<Mutex<SessionAccept>>>,
 }
 
@@ -176,7 +176,7 @@ impl Session {
                 code: crate::error::encode_stream_code(0, false),
                 reason: Vec::new(),
                 send: Some(connect.send),
-                _settings: Some(Arc::new(settings)),
+                _control: Some(Arc::new(settings.send)),
                 _accept: Some(accept.clone()),
             })),
         });
@@ -208,7 +208,12 @@ impl Session {
         // runtime quinn detects, as quinn's own Endpoint::client and Endpoint::server do.
         let runtime = quinn::default_runtime().expect("no async runtime found");
         let conn2 = this.conn.clone();
-        let recv = Abortable::new(Self::run_recv(conn2, connect.recv, error), registration);
+        // Every end of the capsule reader closes the connection, which ends the discard too.
+        let recv = futures::future::join(
+            Self::run_recv(conn2, connect.recv, error),
+            discard(settings.recv),
+        );
+        let recv = Abortable::new(recv, registration);
         runtime.spawn(Box::pin(async move {
             let _ = recv.await;
         }));
@@ -609,7 +614,7 @@ impl Session {
                     code: 0u32.into(),
                     reason: Vec::new(),
                     send: None,
-                    _settings: None,
+                    _control: None,
                     _accept: None,
                 })),
             }),
@@ -765,7 +770,7 @@ fn poll_accept_bi_shared(
 type AcceptUni = dyn Stream<Item = Result<quinn::RecvStream, quinn::ConnectionError>> + Send;
 type AcceptBi = dyn Stream<Item = Result<(quinn::SendStream, quinn::RecvStream), quinn::ConnectionError>>
     + Send;
-type PendingUni = dyn Future<Output = Result<(StreamUni, quinn::RecvStream), SessionError>> + Send;
+type PendingUni = dyn Future<Output = Result<Option<quinn::RecvStream>, SessionError>> + Send;
 type PendingBi = dyn Future<Output = Result<Option<(quinn::SendStream, quinn::RecvStream)>, SessionError>>
     + Send;
 
@@ -775,10 +780,6 @@ pub struct SessionAccept {
 
     // Shared session error for propagation to accepted streams.
     error: Arc<CloseReason>,
-
-    // QPACK streams are critical HTTP/3 streams, so retain them through graceful close.
-    qpack_encoder: Option<quinn::RecvStream>,
-    qpack_decoder: Option<quinn::RecvStream>,
 
     accept_uni: Pin<Box<AcceptUni>>,
     accept_bi: Pin<Box<AcceptBi>>,
@@ -825,9 +826,6 @@ impl SessionAccept {
         Self {
             session_id,
             error,
-
-            qpack_decoder: None,
-            qpack_encoder: None,
 
             accept_uni,
             accept_bi,
@@ -882,7 +880,7 @@ impl SessionAccept {
             }
 
             // Poll the list of pending streams.
-            let (typ, recv) = match self.pending_uni.poll_next_unpin(cx) {
+            let res = match self.pending_uni.poll_next_unpin(cx) {
                 Poll::Ready(Some(Ok(res))) => res,
                 Poll::Ready(Some(Err(err))) => {
                     log_header_error(err, "unidirectional");
@@ -891,44 +889,43 @@ impl SessionAccept {
                 Poll::Ready(None) | Poll::Pending => return Poll::Pending,
             };
 
-            // Decide if we keep looping based on the type.
-            match typ {
-                StreamUni::WEBTRANSPORT => {
-                    let recv = RecvStream::new(recv, self.error.clone(), false);
-                    return Poll::Ready(Ok(recv));
-                }
-                StreamUni::QPACK_DECODER => {
-                    self.qpack_decoder = Some(recv);
-                }
-                StreamUni::QPACK_ENCODER => {
-                    self.qpack_encoder = Some(recv);
-                }
-                _ => {
-                    // ignore unknown streams
-                    tracing::debug!(?typ, "ignoring unknown unidirectional stream");
-                }
+            if let Some(recv) = res {
+                let recv = RecvStream::new(recv, self.error.clone(), false);
+                return Poll::Ready(Ok(recv));
             }
+
+            // Keep looping if it's a stream we want to ignore.
         }
     }
 
-    // Reads the stream header, returning the stream type.
+    // Reads the stream header, returning Some if it's a WebTransport stream. The peer's QPACK
+    // streams are discarded until they end, so they stay pending for the session's life.
     async fn decode_uni(
         mut recv: quinn::RecvStream,
         expected_session: VarInt,
-    ) -> Result<(StreamUni, quinn::RecvStream), SessionError> {
+    ) -> Result<Option<quinn::RecvStream>, SessionError> {
         // Read the VarInt at the start of the stream.
         let typ = StreamUni(read_varint(&mut recv).await?);
 
-        if typ == StreamUni::WEBTRANSPORT {
-            // Read the session_id and validate it
-            let session_id = read_varint(&mut recv).await?;
-            if session_id != expected_session {
-                return Err(WebTransportError::UnknownSession.into());
+        match typ {
+            StreamUni::WEBTRANSPORT => {}
+            StreamUni::QPACK_ENCODER | StreamUni::QPACK_DECODER => {
+                discard(recv).await;
+                return Ok(None);
+            }
+            _ => {
+                tracing::debug!(?typ, "ignoring unknown unidirectional stream");
+                return Ok(None);
             }
         }
 
-        // Return QPACK streams too so their critical-stream lifetime can be retained.
-        Ok((typ, recv))
+        // Read the session ID and validate it.
+        let session_id = read_varint(&mut recv).await?;
+        if session_id != expected_session {
+            return Err(WebTransportError::UnknownSession.into());
+        }
+
+        Ok(Some(recv))
     }
 
     /// Poll for the next bidirectional WebTransport stream.
@@ -1003,6 +1000,14 @@ impl SessionAccept {
 
         Ok(Some((send, recv)))
     }
+}
+
+// Read a critical HTTP/3 stream to its end, discarding it. We advertise no QPACK dynamic table
+// and act on no control frame after SETTINGS, but dropping the stream would send STOP_SENDING,
+// which the peer must treat as a connection error, and leaving it unread would hold a whole
+// receive window of the peer's data for the life of the session.
+async fn discard(mut recv: quinn::RecvStream) {
+    while let Ok(Some(_)) = recv.read_chunk(usize::MAX, true).await {}
 }
 
 // Read a stream header VarInt, keeping the read's real cause. `VarInt::read` reports any
@@ -1747,7 +1752,7 @@ mod tests {
         let (session, connect, peer, _endpoints) = http3_pair().await;
         let native = session.conn.clone();
         let reader = Arc::downgrade(&session.error);
-        let settings = Arc::downgrade(
+        let control = Arc::downgrade(
             session
                 .owner
                 .close
@@ -1755,7 +1760,7 @@ mod tests {
                 .unwrap()
                 .as_ref()
                 .unwrap()
-                ._settings
+                ._control
                 .as_ref()
                 .unwrap(),
         );
@@ -1764,7 +1769,7 @@ mod tests {
         drop(session);
         assert!(native.close_reason().is_none());
         assert!(
-            settings.strong_count() > 0,
+            control.strong_count() > 0,
             "final drop closed the HTTP/3 control stream"
         );
         let capsule =
@@ -1776,7 +1781,27 @@ mod tests {
         peer.close(0u32.into(), b"ack");
         native.closed().await;
         reader_released(reader).await;
-        reader_released(settings).await;
+        reader_released(control).await;
+    }
+
+    fn small_window() -> quinn::TransportConfig {
+        let mut transport = quinn::TransportConfig::default();
+        transport.stream_receive_window(critical_streams::WINDOW.into());
+        transport
+    }
+
+    #[tokio::test]
+    async fn drains_peer_control_stream() {
+        let (client, peer, _endpoints) = pair_with(small_window()).await;
+        let (session, mut settings, _connect) = http3(client, &peer).await;
+        critical_streams::check_control(&session, &peer, &mut settings.send).await;
+    }
+
+    #[tokio::test]
+    async fn drains_peer_qpack_streams() {
+        let (client, peer, _endpoints) = pair_with(small_window()).await;
+        let (session, _settings, _connect) = http3(client, &peer).await;
+        critical_streams::check_qpack(&session, &peer).await;
     }
 
     #[tokio::test]
@@ -1792,7 +1817,7 @@ mod tests {
             kio::wait(|waiter| {
                 let mut accept = accept.lock().unwrap();
                 assert!(accept.poll_accept_uni(waiter).is_pending());
-                if accept.qpack_encoder.is_some() && accept.qpack_decoder.is_some() {
+                if accept.pending_uni.len() == 2 {
                     Poll::Ready(())
                 } else {
                     Poll::Pending
@@ -2215,7 +2240,7 @@ mod tests {
                 code: crate::error::encode_stream_code(0, false),
                 reason: b"bye".to_vec(),
                 send: Some(send),
-                _settings: None,
+                _control: None,
                 _accept: None,
             },
             capsule,
@@ -2242,3 +2267,7 @@ mod tests {
         assert::<crate::Request>();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/critical_streams.rs"]
+mod critical_streams;

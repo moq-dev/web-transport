@@ -24,12 +24,11 @@ pub enum SettingsError {
 }
 
 pub struct Settings {
-    // A reference to the send/recv stream, so we don't close it until dropped.
+    // Held only so our control stream stays open until dropped.
     #[allow(dead_code)]
-    send: quinn::SendStream,
-
-    #[allow(dead_code)]
-    recv: quinn::RecvStream,
+    pub(crate) send: quinn::SendStream,
+    // The session keeps reading this, so what the peer sends after SETTINGS is not held.
+    pub(crate) recv: quinn::RecvStream,
 }
 
 impl Settings {
