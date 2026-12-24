@@ -16,9 +16,10 @@ pub enum SettingsError {
 
 pub struct Settings {
     pub(crate) peer: web_transport_proto::Settings,
-    // Held only so the control streams stay open until dropped.
-    _send: noq::SendStream,
-    _recv: noq::RecvStream,
+    // Held only so our control stream stays open until dropped.
+    pub(crate) send: noq::SendStream,
+    // The session keeps reading this, so what the peer sends after SETTINGS is not held.
+    pub(crate) recv: noq::RecvStream,
 }
 
 impl Settings {
@@ -29,11 +30,7 @@ impl Settings {
 
         // Run both tasks concurrently until one errors or they both complete.
         let (send, (recv, peer)) = try_join!(send, recv)?;
-        Ok(Self {
-            peer,
-            _send: send,
-            _recv: recv,
-        })
+        Ok(Self { peer, send, recv })
     }
 
     async fn accept(

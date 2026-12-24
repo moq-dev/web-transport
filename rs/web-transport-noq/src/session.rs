@@ -62,8 +62,8 @@ pub struct Session {
     header_bi: Vec<u8>,
     header_datagram: Vec<u8>,
 
-    // Keep HTTP/3 control streams alive until the session or its graceful close ends.
-    settings: Option<Arc<Settings>>,
+    // Keep our HTTP/3 control stream alive until the session or its graceful close ends.
+    control: Option<Arc<noq::SendStream>>,
 
     // The send side of the CONNECT stream, used to write the CloseWebTransportSession capsule.
     // Wrapped in Arc<Mutex<Option<...>>> so close() can take it exactly once.
@@ -160,7 +160,11 @@ impl Session {
         let accept = SessionAccept::new(conn.clone(), session_id, error.clone());
 
         // The reader owns native handles only, so it cannot keep the frontend alive.
-        let reader = tokio::spawn(Self::run_recv(conn.clone(), connect.recv, error.clone()));
+        // Every end of the capsule reader closes the connection, which ends the discard too.
+        let reader = tokio::spawn(futures::future::join(
+            Self::run_recv(conn.clone(), connect.recv, error.clone()),
+            discard(settings.recv),
+        ));
         let owner = Arc::new(SessionOwner {
             conn: conn.clone(),
             error: error.clone(),
@@ -176,7 +180,7 @@ impl Session {
             header_uni,
             header_bi,
             header_datagram,
-            settings: Some(Arc::new(settings)),
+            control: Some(Arc::new(settings.send)),
             connect_send: Arc::new(Mutex::new(Some(connect.send))),
             error: error.clone(),
             request: Some(connect.request.clone()),
@@ -484,7 +488,7 @@ impl Session {
 
                 // Keep HTTP/3 critical streams alive during the capsule exchange,
                 // without retaining frontend Session ownership.
-                let settings = self.settings.clone();
+                let control = self.control.clone();
                 let accept = self.accept.clone();
                 // Construct cleanup before constructing/spawning the task: the
                 // runtime may drop it without ever polling its async body.
@@ -498,7 +502,7 @@ impl Session {
                 );
                 tokio::spawn(async move {
                     close.await;
-                    drop((settings, accept));
+                    drop((control, accept));
                 });
             }
         } else {
@@ -638,7 +642,7 @@ impl Session {
             header_bi: Default::default(),
             header_datagram: Default::default(),
             accept: None,
-            settings: None,
+            control: None,
             connect_send: Arc::new(Mutex::new(None)),
             error,
             request: None,
@@ -737,7 +741,7 @@ fn poll_accept<S, T>(
 type AcceptUni = dyn Stream<Item = Result<noq::RecvStream, noq::ConnectionError>> + Send;
 type AcceptBi =
     dyn Stream<Item = Result<(noq::SendStream, noq::RecvStream), noq::ConnectionError>> + Send;
-type PendingUni = dyn Future<Output = Result<(StreamUni, noq::RecvStream), SessionError>> + Send;
+type PendingUni = dyn Future<Output = Result<Option<noq::RecvStream>, SessionError>> + Send;
 type PendingBi =
     dyn Future<Output = Result<Option<(noq::SendStream, noq::RecvStream)>, SessionError>> + Send;
 
@@ -752,9 +756,6 @@ struct SessionAccept {
 struct Uni {
     incoming: Pin<Box<AcceptUni>>,
     pending: FuturesUnordered<Pin<Box<PendingUni>>>,
-    // Retain these critical HTTP/3 streams for the lifetime of the session.
-    qpack_encoder: Option<noq::RecvStream>,
-    qpack_decoder: Option<noq::RecvStream>,
 }
 
 struct Bi {
@@ -779,8 +780,6 @@ impl SessionAccept {
             uni: Bridge::new(Uni {
                 incoming: accept_uni,
                 pending: FuturesUnordered::new(),
-                qpack_encoder: None,
-                qpack_decoder: None,
             }),
             bi: Bridge::new(Bi {
                 incoming: accept_bi,
@@ -807,7 +806,7 @@ impl SessionAccept {
             }
 
             // Poll the list of pending streams.
-            let (typ, recv) = match state.pending.poll_next_unpin(cx) {
+            let res = match state.pending.poll_next_unpin(cx) {
                 Poll::Ready(Some(Ok(res))) => res,
                 Poll::Ready(Some(Err(err))) => {
                     log_header_error(err, "unidirectional");
@@ -816,44 +815,43 @@ impl SessionAccept {
                 Poll::Ready(None) | Poll::Pending => return Poll::Pending,
             };
 
-            // Decide if we keep looping based on the type.
-            match typ {
-                StreamUni::WEBTRANSPORT => {
-                    let recv = RecvStream::new(recv, self.error.clone(), false);
-                    return Poll::Ready(Ok(recv));
-                }
-                StreamUni::QPACK_DECODER => {
-                    state.qpack_decoder = Some(recv);
-                }
-                StreamUni::QPACK_ENCODER => {
-                    state.qpack_encoder = Some(recv);
-                }
-                _ => {
-                    // ignore unknown streams
-                    tracing::debug!(?typ, "ignoring unknown unidirectional stream");
-                }
+            if let Some(recv) = res {
+                let recv = RecvStream::new(recv, self.error.clone(), false);
+                return Poll::Ready(Ok(recv));
             }
+
+            // Keep looping if it's a stream we want to ignore.
         })
     }
 
-    // Reads the stream header, returning the stream type.
+    // Reads the stream header, returning Some if it's a WebTransport stream. The peer's QPACK
+    // streams are discarded until they end, so they stay pending for the session's life.
     async fn decode_uni(
         mut recv: noq::RecvStream,
         expected_session: VarInt,
-    ) -> Result<(StreamUni, noq::RecvStream), SessionError> {
+    ) -> Result<Option<noq::RecvStream>, SessionError> {
         // Read the VarInt at the start of the stream.
         let typ = StreamUni(read_varint(&mut recv).await?);
 
-        if typ == StreamUni::WEBTRANSPORT {
-            // Read the session_id and validate it
-            let session_id = read_varint(&mut recv).await?;
-            if session_id != expected_session {
-                return Err(WebTransportError::UnknownSession.into());
+        match typ {
+            StreamUni::WEBTRANSPORT => {}
+            StreamUni::QPACK_ENCODER | StreamUni::QPACK_DECODER => {
+                discard(recv).await;
+                return Ok(None);
+            }
+            _ => {
+                tracing::debug!(?typ, "ignoring unknown unidirectional stream");
+                return Ok(None);
             }
         }
 
-        // We need to keep a reference to the qpack streams if the endpoint (incorrectly) creates them, so return everything.
-        Ok((typ, recv))
+        // Read the session ID and validate it.
+        let session_id = read_varint(&mut recv).await?;
+        if session_id != expected_session {
+            return Err(WebTransportError::UnknownSession.into());
+        }
+
+        Ok(Some(recv))
     }
 
     fn poll_accept_bi(
@@ -917,6 +915,14 @@ impl SessionAccept {
 
         Ok(Some((send, recv)))
     }
+}
+
+// Read a critical HTTP/3 stream to its end, discarding it. We advertise no QPACK dynamic table
+// and act on no control frame after SETTINGS, but dropping the stream would send STOP_SENDING,
+// which the peer must treat as a connection error, and leaving it unread would hold a whole
+// receive window of the peer's data for the life of the session.
+async fn discard(mut recv: noq::RecvStream) {
+    while let Ok(Some(_)) = recv.read_chunk(usize::MAX).await {}
 }
 
 // Read a stream header VarInt, keeping the read's real cause. `VarInt::read` reports any
@@ -1337,6 +1343,26 @@ mod tests {
         };
         let (session, (settings, connect)) = tokio::join!(client_session, peer);
         (session.unwrap(), connect, settings)
+    }
+
+    fn small_window() -> noq::TransportConfig {
+        let mut transport = noq::TransportConfig::default();
+        transport.stream_receive_window(critical_streams::WINDOW.into());
+        transport
+    }
+
+    #[tokio::test]
+    async fn drains_peer_control_stream() {
+        let (client, peer, _endpoints) = pair_with(small_window()).await;
+        let (session, _connect, mut settings) = http3_session(client, &peer).await;
+        critical_streams::check_control(&session, &peer, &mut settings.send).await;
+    }
+
+    #[tokio::test]
+    async fn drains_peer_qpack_streams() {
+        let (client, peer, _endpoints) = pair_with(small_window()).await;
+        let (session, _connect, _settings) = http3_session(client, &peer).await;
+        critical_streams::check_qpack(&session, &peer).await;
     }
 
     #[tokio::test]
@@ -1970,3 +1996,7 @@ mod stream_codes;
 #[cfg(test)]
 #[path = "../../tests/cancel_write.rs"]
 mod cancel_write;
+
+#[cfg(test)]
+#[path = "../../tests/critical_streams.rs"]
+mod critical_streams;
