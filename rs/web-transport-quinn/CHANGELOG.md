@@ -31,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1](https://github.com/moq-dev/web-transport/compare/web-transport-quinn-v0.14.0...web-transport-quinn-v0.14.1) - 2026-12-24
+
+### Fixed
+
+- tidy HTTP/3 session resource handling ([GHSA-gggh-6m8f-9778](https://github.com/moq-dev/web-transport/security/advisories/GHSA-gggh-6m8f-9778))
+- build against rind-rustls 0.23.4 and later ([#701](https://github.com/moq-dev/web-transport/issues/701))
+
 ## [0.14.0](https://github.com/moq-dev/web-transport/compare/web-transport-quinn-v0.13.6...web-transport-quinn-v0.14.0) - 2026-11-23
 
 ### Added

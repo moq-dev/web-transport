@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.1](https://github.com/moq-dev/web-transport/compare/web-transport-noq-v0.5.0...web-transport-noq-v0.5.1) - 2026-12-24
+
+### Fixed
+
+- tidy HTTP/3 session resource handling ([GHSA-gggh-6m8f-9778](https://github.com/moq-dev/web-transport/security/advisories/GHSA-gggh-6m8f-9778))
+
 ## [0.5.0](https://github.com/moq-dev/web-transport/compare/web-transport-noq-v0.4.5...web-transport-noq-v0.5.0) - 2026-11-23
 
 ### Added

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/moq-dev/web-transport/compare/web-transport-iroh-v0.9.0...web-transport-iroh-v0.9.1) - 2026-12-24
+
+### Fixed
+
+- tidy HTTP/3 session resource handling ([GHSA-gggh-6m8f-9778](https://github.com/moq-dev/web-transport/security/advisories/GHSA-gggh-6m8f-9778))
+- close the connection when the final Session drops ([GHSA-w4cq-v2qc-v72c](https://github.com/moq-dev/web-transport/security/advisories/GHSA-w4cq-v2qc-v72c))
+
 ## [0.9.0](https://github.com/moq-dev/web-transport/compare/web-transport-iroh-v0.8.4...web-transport-iroh-v0.9.0) - 2026-11-23
 
 ### Added
