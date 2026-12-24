@@ -14,7 +14,7 @@ Keep `Parked`'s regression test (a cloned park doesn't keep the original's polle
 
 ## Waiting
 
-- moq-dev/moq: kio publishes a release whose `Park` lets go of its waiter when a poll returns `Ready`; check [moq-dev/moq#10810](https://github.com/moq-dev/moq/issues/10810) and kio's changelog.
+- crates.io: Publish compatible releases for kio and quiche. kio 0.7.3 has `Park::poll`, but its parking_lot_core 0.10.0 requires libc >=0.2.191 while quiche 0.30.1 and tokio-quiche 0.23.0 require libc <0.2.190. Verify with `cargo update -p kio` on the draft branch.
 
 ## Closes
 

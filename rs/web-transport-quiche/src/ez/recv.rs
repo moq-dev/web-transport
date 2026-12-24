@@ -1,5 +1,5 @@
 use futures::ready;
-use kio::Waiter;
+use kio::{Park, Waiter};
 use std::{
     collections::VecDeque,
     io,
@@ -11,7 +11,7 @@ use tokio_quiche::quiche;
 use bytes::{BufMut, Bytes, BytesMut};
 use tokio::io::{AsyncRead, ReadBuf};
 
-use crate::{ez::DriverState, waiters::Parked};
+use crate::ez::DriverState;
 
 use super::{Lock, StreamError, StreamId};
 
@@ -225,7 +225,7 @@ pub struct RecvStream {
     driver: Lock<DriverState>,
 
     // For the `AsyncRead` impl, which is handed a `Context` rather than a waiter.
-    parked: Parked,
+    parked: Park,
 }
 
 impl RecvStream {
@@ -234,7 +234,7 @@ impl RecvStream {
             id,
             state,
             driver,
-            parked: Parked::default(),
+            parked: Park::default(),
         }
     }
 

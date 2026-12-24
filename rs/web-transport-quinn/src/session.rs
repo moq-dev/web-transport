@@ -15,11 +15,10 @@ use futures::{
     future::{AbortHandle, Abortable},
     stream::{FuturesUnordered, Stream, StreamExt},
 };
-use kio::{Bridge, Waiter};
+use kio::{Bridge, Park, Waiter};
 
 use crate::{
     proto::{ConnectRequest, ConnectResponse, Frame, StreamUni, VarInt},
-    waiters::Parked,
     ClientError, Connected, RecvStream, SendStream, SessionError, Settings, WebTransportError,
 };
 
@@ -137,8 +136,8 @@ pub struct Session {
     // `SessionAccept` holds its waiters weakly, so the handle this clone registered
     // with has to outlive the poll that made it. Per-clone, for the same reason as the
     // ops above.
-    parked_accept_uni: Parked,
-    parked_accept_bi: Parked,
+    parked_accept_uni: Park,
+    parked_accept_bi: Park,
 }
 
 impl Session {

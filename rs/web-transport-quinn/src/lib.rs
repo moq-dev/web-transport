@@ -25,6 +25,9 @@
 
 #![warn(missing_docs)]
 
+#[cfg(test)]
+mod test;
+
 // External
 // Public only so web-transport-ffi shares the JNI lookup; not a supported API.
 #[cfg(target_os = "android")]
@@ -37,7 +40,6 @@ mod recv;
 mod send;
 mod server;
 mod session;
-mod waiters;
 
 pub use client::*;
 pub use error::*;

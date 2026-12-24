@@ -5,9 +5,10 @@ use std::{
 };
 
 use bytes::Buf;
+use kio::Park;
 use tokio::io::AsyncWrite;
 
-use crate::{ez, waiters::Parked, StreamError};
+use crate::{ez, StreamError};
 
 // "send" in ascii; if you see this then call finish().await or close(code)
 // hex: 0x73656E64, or 0x52E51B4DCE20 as an HTTP error code
@@ -23,16 +24,16 @@ pub struct SendStream {
 
     // For the poll traits, which are handed a `Context` rather than a waiter. One cell
     // covers both write methods: they are the same operation.
-    parked_write: Parked,
-    parked_closed: Parked,
+    parked_write: Park,
+    parked_closed: Park,
 }
 
 impl SendStream {
     pub(super) fn new(inner: ez::SendStream) -> Self {
         Self {
             inner,
-            parked_write: Parked::default(),
-            parked_closed: Parked::default(),
+            parked_write: Park::default(),
+            parked_closed: Park::default(),
         }
     }
 

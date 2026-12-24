@@ -1,11 +1,10 @@
-use super::*;
-use kio::WaiterList;
+use kio::{Park, WaiterList};
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    task::{Wake, Waker},
+    task::{Context, Poll, Wake, Waker},
 };
 
 #[derive(Default)]
@@ -22,11 +21,11 @@ fn repeated_pending_polls_wake_once() {
     let count = Arc::new(Count::default());
     let waker = Waker::from(count.clone());
     let cx = Context::from_waker(&waker);
-    let mut parked = Parked::default();
+    let mut park = Park::default();
     let mut list = WaiterList::new();
 
     for _ in 0..2 {
-        assert!(parked
+        assert!(park
             .poll(&cx, |waiter| {
                 waiter.register(&mut list);
                 Poll::<()>::Pending
@@ -41,18 +40,18 @@ fn repeated_pending_polls_wake_once() {
 fn cloning_a_pending_handle_does_not_retain_the_poller() {
     let count = Arc::new(Count::default());
     let waker = Waker::from(count.clone());
-    let mut parked = Parked::default();
+    let mut park = Park::default();
     let mut list = WaiterList::new();
 
-    assert!(parked
+    assert!(park
         .poll(&Context::from_waker(&waker), |waiter| {
             waiter.register(&mut list);
             Poll::<()>::Pending
         })
         .is_pending());
 
-    let cloned = parked.clone();
-    drop(parked);
+    let cloned = park.clone();
+    drop(park);
     list.wake();
     assert_eq!(count.0.load(Ordering::Relaxed), 0);
     drop(cloned);
