@@ -512,6 +512,7 @@ mod server_tests {
         future::Future,
         sync::atomic::{AtomicBool, Ordering},
         task::{Context, Wake, Waker},
+        time::Duration,
     };
 
     struct WakeFlag(AtomicBool);
@@ -535,6 +536,15 @@ mod server_tests {
 
     #[tokio::test]
     async fn handshake_timeout_drops_a_stalled_client() {
+        stalled_client_is_dropped(Some(10_000.0), Duration::from_secs(10)).await;
+    }
+
+    #[tokio::test]
+    async fn omitted_handshake_timeout_is_30_seconds() {
+        stalled_client_is_dropped(None, Duration::from_secs(30)).await;
+    }
+
+    async fn stalled_client_is_dropped(handshake_timeout: Option<f64>, limit: Duration) {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let server = NapiServer::bind(
             "127.0.0.1:0".into(),
@@ -543,7 +553,7 @@ mod server_tests {
             Some(NapiServerOptions {
                 // Leaves only the handshake timeout to drop the connection.
                 idle_timeout: Some(0.0),
-                handshake_timeout: Some(100.0),
+                handshake_timeout,
                 ..Default::default()
             }),
         )
@@ -572,10 +582,16 @@ mod server_tests {
             while endpoint.open_connections() == 0 {
                 tokio::task::yield_now().await;
             }
-            // Skip the timeout, then the draining period.
             tokio::time::pause();
+            // The seconds of slack cover real time spent before the clock paused.
+            const SLACK: Duration = Duration::from_secs(5);
+            tokio::time::advance(limit - SLACK).await;
+            tokio::task::yield_now().await;
+            assert_eq!(endpoint.open_connections(), 1);
+
+            // Skip the timeout, then the draining period.
             for _ in 0..100 {
-                tokio::time::advance(std::time::Duration::from_millis(100)).await;
+                tokio::time::advance(2 * SLACK / 100).await;
             }
             assert_eq!(endpoint.open_connections(), 0);
         };

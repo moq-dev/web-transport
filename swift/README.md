@@ -100,9 +100,16 @@ func pinned(_ leafDER: Data) -> ClientConfig {
 
 ## Session lifetime
 
-Keep the Session object alive while using its streams. Streams do not retain the Session: releasing the final Session reference closes the connection, even if stream objects remain. A helper that returns streams must also return or retain their Session. An explicit close already underway keeps its bounded graceful close after the Session is released; awaiting closure lets it finish, but timeout or cancellation can prevent capsule delivery.
+Keep the Session object alive while using its streams. Streams do not retain the Session: releasing the final Session reference closes the connection, even if stream objects remain. A helper that returns streams must also return or retain their Session. An explicit close already underway keeps its bounded graceful close after the Session is released; awaiting closure lets it finish, but a timeout can prevent capsule delivery.
 
 Swift can release a local after its last use, before its lexical scope ends. For async stream work, put `defer { withExtendedLifetime(session) {} }` in the scope that awaits the stream operations. This uses [`withExtendedLifetime`](https://developer.apple.com/documentation/swift/withextendedlifetime(_:_:)) at scope exit to retain the Session across those awaits. Close the Session explicitly when finished.
+
+## Cancellation
+
+Cancelling a Swift `Task` does not interrupt a call it is awaiting, because UniFFI
+[does not forward cancellation](https://github.com/mozilla/uniffi-rs/issues/2771) to Rust.
+A pending `accept()` keeps waiting and still returns the next request, so handle or
+reject that request, or close the server to end the wait.
 
 ## Unread streams
 

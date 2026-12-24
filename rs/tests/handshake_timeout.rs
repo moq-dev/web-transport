@@ -14,7 +14,7 @@ use tokio::time::advance;
 use web_transport_proto::{ConnectRequest, Settings};
 
 use crate::{
-    backend::{ClientBuilder, Server, ServerBuilder},
+    backend::{ClientBuilder, Server, ServerBuilder, Session},
     quic,
 };
 
@@ -57,8 +57,8 @@ impl Net {
         Ok(format!("https://{}/{path}", self.addr).parse()?)
     }
 
-    /// Accept a well-behaved client connecting from scratch.
-    async fn accept_healthy(&self, server: &mut Server) -> Result<()> {
+    /// Accept a well-behaved client connecting from scratch, returning both ends.
+    async fn accept_healthy(&self, server: &mut Server) -> Result<(Session, Session)> {
         let client = ClientBuilder::new().with_server_certificates(self.chain.clone())?;
         let url = self.url("healthy")?;
         let accept = async {
@@ -67,8 +67,7 @@ impl Net {
             anyhow::Ok(request.ok().await?)
         };
         let connect = async { anyhow::Ok(client.connect(url).await?) };
-        tokio::try_join!(accept, connect)?;
-        Ok(())
+        tokio::try_join!(accept, connect)
     }
 }
 
@@ -172,7 +171,54 @@ async fn stalled_http3_handshakes_are_closed() -> Result<()> {
         Ok(())
     })
     .await?;
-    net.accept_healthy(&mut server).await
+    net.accept_healthy(&mut server).await?;
+    Ok(())
+}
+
+/// `receive_window.rs` covers the other limit of the same default server.
+#[tokio::test]
+async fn default_server_drops_only_the_stalled_client_after_30_seconds() -> Result<()> {
+    const DEFAULT: Duration = Duration::from_secs(30);
+    let (mut server, net) = bind(|builder| builder)?;
+    let mut stalled = accept_none(&mut server, RawClient::connect(&net)).await?;
+
+    // Traffic halfway keeps the equally long idle timeout from closing the connection first.
+    accept_none(&mut server, async {
+        advance(DEFAULT / 2).await;
+        stalled.send_settings().await
+    })
+    .await?;
+    let (accepted, connected) = net.accept_healthy(&mut server).await?;
+
+    accept_none(&mut server, async {
+        advance(DEFAULT / 2 - Duration::from_millis(100)).await;
+        Ok(())
+    })
+    .await?;
+    net.accept_healthy(&mut server).await?;
+    assert!(stalled.conn.close_reason().is_none());
+
+    accept_none(&mut server, async {
+        advance(Duration::from_millis(200)).await;
+        Ok(())
+    })
+    .await?;
+    // The close arrives within another client's round trips. Waiting for it instead would
+    // hang on the frozen clock if it never came.
+    net.accept_healthy(&mut server).await?;
+    assert!(stalled.conn.close_reason().is_some());
+    stalled.assert_dropped().await;
+
+    accept_none(&mut server, async {
+        // An established session outlives the deadline.
+        let mut send = connected.open_uni().await?;
+        send.write_all(b"alive").await?;
+        send.finish()?;
+        let mut recv = accepted.accept_uni().await?;
+        assert_eq!(recv.read_to_end(16).await?, b"alive");
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

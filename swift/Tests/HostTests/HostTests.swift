@@ -30,11 +30,13 @@ final class HostTests: XCTestCase {
         let certPath = try XCTUnwrap(environment["WEB_TRANSPORT_TEST_CERT"])
         let keyPath = try XCTUnwrap(environment["WEB_TRANSPORT_TEST_KEY"])
         let leaf = try Data(contentsOf: URL(fileURLWithPath: certPath))
-        let server = try Server(config: ServerConfig(
+        let config = ServerConfig(
             certificateChain: [leaf],
             privateKey: try Data(contentsOf: URL(fileURLWithPath: keyPath)),
             bind: "[::1]:0"
-        ))
+        )
+        XCTAssertEqual(config.handshakeTimeoutSecs, 30)
+        let server = try Server(config: config)
         addTeardownBlock {
             try server.close(code: 0, reason: "Swift test cleanup")
             await server.waitClosed()
