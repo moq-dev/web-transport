@@ -43,6 +43,32 @@ The default features are `metrics` and `portmapper`. Enable `qlog` for QUIC logs
 With iroh's built-in TLS providers disabled, use `presets::Empty` and configure
 relays and address lookup as needed.
 
+## Connection receive window
+
+iroh does not limit how much unread stream data a peer can make one connection buffer
+unless you set `receive_window`. Outgoing and incoming connections take it separately:
+`Client::new` uses iroh's default transport configuration instead of the endpoint's.
+
+```rust,no_run
+use web_transport_iroh::{Client, crypto, iroh::{Endpoint, endpoint::{QuicTransportConfig, presets}}};
+async fn example() -> Result<(), Box<dyn std::error::Error>> {
+let transport = QuicTransportConfig::builder()
+    .receive_window(10_000_000u32.into())
+    .build();
+let endpoint = Endpoint::builder(presets::Empty)
+    .crypto_provider(crypto::default_provider())
+    .transport_config(transport.clone()) // Connections you accept.
+    .bind()
+    .await?;
+let client = Client::with_transport_config(endpoint, transport); // Connections you open.
+client.close().await;
+Ok(())
+}
+```
+
+A full window [stalls every stream](../web-transport-quinn/README.md#connection-receive-window)
+until the application reads or stops an unread one.
+
 ## Session closure
 
 A peer close capsule reports `WebTransportError::Closed` with its application code

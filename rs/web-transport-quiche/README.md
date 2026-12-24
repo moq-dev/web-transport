@@ -57,6 +57,14 @@ the same address family. IPv6 sockets are IPv6-only; IPv4-mapped IPv6 remotes
 use IPv4. Explicit `with_bind` and `with_socket` inputs retain their address
 handling.
 
+## Connection receive window
+
+tokio-quiche already bounds the stream data a connection buffers: `Settings` defaults
+to an `initial_max_data` of 10 MB, which grows with throughput up to a
+`max_connection_window` of 24 MiB. Pass `Settings` to either builder's `with_settings`
+to change them. On a client, also set `verify_peer = true`: `with_settings` replaces the
+builder's defaults, and `Settings::default()` leaves certificate verification off.
+
 ## Session lifetime
 
 `Connection` clones share ownership of a session. Dropping the final clone

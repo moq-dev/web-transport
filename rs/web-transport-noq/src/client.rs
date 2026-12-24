@@ -15,12 +15,53 @@ use crate::{ClientError, Session};
 ///
 /// Different algorithms make different tradeoffs between throughput and latency.
 pub enum CongestionControl {
-    /// Use the default congestion control algorithm (typically CUBIC).
+    /// Keep the transport configuration's controller (Noq defaults to CUBIC).
     Default,
     /// Optimize for throughput (typically CUBIC).
     Throughput,
     /// Optimize for low latency (typically BBR).
     LowLatency,
+}
+
+pub(crate) type ControllerFactory =
+    Arc<dyn noq::congestion::ControllerFactory + Send + Sync + 'static>;
+
+/// Turn a [CongestionControl] choice into the factory noq wants.
+pub(crate) fn controller_factory(algorithm: CongestionControl) -> Option<ControllerFactory> {
+    match algorithm {
+        CongestionControl::LowLatency => Some(Arc::new(noq::congestion::Bbr3Config::default())),
+        // TODO BBR is also higher throughput in theory.
+        CongestionControl::Throughput => Some(Arc::new(noq::congestion::CubicConfig::default())),
+        CongestionControl::Default => None,
+    }
+}
+
+/// The connection receive window [`default_transport_config`] sets, in bytes.
+///
+/// This bounds how much unread stream data a peer can make one connection buffer.
+pub const DEFAULT_RECEIVE_WINDOW: u32 = 10_000_000;
+
+/// Noq's defaults with a finite connection receive window, [`DEFAULT_RECEIVE_WINDOW`].
+///
+/// The builders start from this. Pass a modified copy to `with_transport_config` to change
+/// other settings while keeping the bound.
+pub fn default_transport_config() -> noq::TransportConfig {
+    let mut transport = noq::TransportConfig::default();
+    transport.receive_window(DEFAULT_RECEIVE_WINDOW.into());
+    transport
+}
+
+/// The transport config shared by both builders, so the client and server can't
+/// drift on which knobs actually get applied.
+pub(crate) fn transport_config(
+    mut transport: noq::TransportConfig,
+    congestion_controller: Option<&ControllerFactory>,
+) -> Arc<noq::TransportConfig> {
+    if let Some(cc) = congestion_controller {
+        transport.congestion_controller_factory(cc.clone());
+    }
+
+    Arc::new(transport)
 }
 
 /// Construct a WebTransport [Client] using sane defaults.
@@ -29,8 +70,8 @@ pub enum CongestionControl {
 #[derive(Clone)]
 pub struct ClientBuilder {
     provider: crypto::Provider,
-    congestion_controller:
-        Option<Arc<dyn noq::congestion::ControllerFactory + Send + Sync + 'static>>,
+    transport: noq::TransportConfig,
+    congestion_controller: Option<ControllerFactory>,
 }
 
 impl ClientBuilder {
@@ -38,21 +79,29 @@ impl ClientBuilder {
     pub fn new() -> Self {
         Self {
             provider: crypto::default_provider(),
+            transport: default_transport_config(),
             congestion_controller: None,
         }
     }
 
-    /// Enable the specified congestion controller.
-    pub fn with_congestion_control(mut self, algorithm: CongestionControl) -> Self {
-        self.congestion_controller = match algorithm {
-            CongestionControl::LowLatency => Some(Arc::new(noq::congestion::Bbr3Config::default())),
-            // TODO BBR is also higher throughput in theory.
-            CongestionControl::Throughput => {
-                Some(Arc::new(noq::congestion::CubicConfig::default()))
-            }
-            CongestionControl::Default => None,
-        };
+    /// Use the supplied QUIC transport configuration instead of [`default_transport_config`].
+    ///
+    /// It replaces every default, including the bound on the connection receive window.
+    /// Start from [`default_transport_config`] to keep that bound.
+    ///
+    /// An explicit [`Self::with_congestion_control`] choice overrides only its
+    /// congestion controller, regardless of the order these methods are called.
+    pub fn with_transport_config(mut self, transport: noq::TransportConfig) -> Self {
+        self.transport = transport;
+        self
+    }
 
+    /// Override the transport configuration's congestion controller.
+    ///
+    /// [`CongestionControl::Default`] preserves the supplied configuration's
+    /// controller, or Noq's default when no configuration is supplied.
+    pub fn with_congestion_control(mut self, algorithm: CongestionControl) -> Self {
+        self.congestion_controller = controller_factory(algorithm);
         self
     }
 
@@ -146,13 +195,10 @@ impl ClientBuilder {
         let client_config = QuicClientConfig::try_from(crypto)
             .map_err(|_| crypto::ConfigError::NoInitialCipherSuite)?;
         let mut client_config = noq::ClientConfig::new(Arc::new(client_config));
-
-        let mut transport = noq::TransportConfig::default();
-        if let Some(cc) = &self.congestion_controller {
-            transport.congestion_controller_factory(cc.clone());
-        }
-
-        client_config.transport_config(transport.into());
+        client_config.transport_config(transport_config(
+            self.transport,
+            self.congestion_controller.as_ref(),
+        ));
 
         Ok(Client::from_config(client_config))
     }
@@ -508,4 +554,4 @@ impl rustls::client::danger::ServerCertVerifier for NoCertificateVerification {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -20,7 +20,8 @@ impl ClientBuilder {
         Self::default()
     }
 
-    /// Use the supplied QUIC transport configuration instead of Quinn's defaults.
+    /// Use the supplied QUIC transport configuration instead of
+    /// [`quinn::default_transport_config`].
     ///
     /// Explicit congestion control overrides only its controller, regardless of
     /// the order this method and [`Self::with_congestion_control`] are called.

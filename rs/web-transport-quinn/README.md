@@ -136,14 +136,14 @@ Resolving a hostname in `Client::connect` still uses tokio, so outside a tokio r
 
 ## Transport configuration
 
-`ClientBuilder::with_transport_config` and `ServerBuilder::with_transport_config` take an owned `quinn::TransportConfig`. When omitted, the builders use Quinn's defaults: a 30-second maximum idle timeout, no keepalive, and CUBIC congestion control. The transport configuration applies to every client certificate-verification path and to server connections.
+`ClientBuilder::with_transport_config` and `ServerBuilder::with_transport_config` take an owned `quinn::TransportConfig`. When omitted, the builders use `default_transport_config()`: Quinn's defaults (a 30-second maximum idle timeout, no keepalive, and CUBIC congestion control) with a finite [connection receive window](#connection-receive-window). The transport configuration applies to every client certificate-verification path and to server connections.
 
 ```rust,no_run
 use std::time::Duration;
 use web_transport_quinn::{quinn, ClientBuilder, CongestionControl};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-let mut transport = quinn::TransportConfig::default();
+let mut transport = web_transport_quinn::default_transport_config();
 transport.max_idle_timeout(Some(Duration::from_secs(60).try_into()?));
 transport.keep_alive_interval(Some(Duration::from_secs(10)));
 
@@ -158,6 +158,26 @@ let client = ClientBuilder::new()
 An explicit `LowLatency` or `Throughput` congestion choice overrides only the configuration's congestion controller, regardless of builder call order. `Default` removes that override and preserves the supplied controller. Calling `with_transport_config` again replaces the supplied configuration; other settings survive the congestion override.
 
 Quinn's `TransportConfig` is not cloneable, so `ClientBuilder` owns it and does not implement `Clone`. Construct a builder for each configuration, then clone the finished `Client` to share its endpoints and settings across connections.
+
+### Connection receive window
+
+`default_transport_config()` limits each connection to `DEFAULT_RECEIVE_WINDOW`
+(10 MB) of stream data that the application has not read, where Quinn alone sets no
+limit. A configuration passed to `with_transport_config` replaces this one, so its
+own `receive_window` applies, including Quinn's unbounded default. Start from
+`default_transport_config()` to keep the limit.
+
+**Unread streams can stall the whole session.** Each stream can hold up to 1.25 MB
+(Quinn's `stream_receive_window`), so 8 full unread streams use up the 10 MB and block
+every other stream, including new ones and the HTTP/3 control and CONNECT streams.
+Datagrams are unaffected. Reading an unread stream or calling `stop()` on it
+recovers its share. Quinn announces freed space only once it reaches an eighth of the
+window, so freeing less than that may not unblock the peer.
+
+The window also caps throughput at about 7/8 of its size per round trip: about 700 Mbps
+at 100 ms for 10 MB. A larger window raises that cap and the memory a peer can hold, until
+the sender's own `send_window` (10 MB by default in Quinn) limits it to about 790 Mbps.
+[`receive-window`](examples/receive-window.rs) measures both; see [the examples](examples/README.md#receive-window).
 
 ## API
 `Session::closed` preserves the first close reason. A clean CONNECT-stream FIN without

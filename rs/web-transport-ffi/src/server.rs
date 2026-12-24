@@ -38,7 +38,7 @@ pub struct Server {
     inner: Arc<Mutex<web_transport_quinn::Server>>,
     endpoint: quinn::Endpoint,
     local_addr: RemoteAddress,
-    transport_config: Arc<quinn::TransportConfig>,
+    pub(crate) transport_config: Arc<quinn::TransportConfig>,
 }
 
 #[uniffi::export]
@@ -53,7 +53,7 @@ impl Server {
 
         let tls = build_server_tls(config.certificate_chain.clone(), config.private_key.clone())?;
 
-        let mut transport = quinn::TransportConfig::default();
+        let mut transport = web_transport_quinn::default_transport_config();
         transport.max_idle_timeout(
             config
                 .max_idle_timeout_secs

@@ -31,6 +31,30 @@ fn client_config_for(cert_hash: Vec<u8>) -> ClientConfig {
     }
 }
 
+/// The bindings do not expose the window, so check that both sides keep the documented default.
+#[test]
+fn default_receive_window() {
+    // The leading separator skips `stream_receive_window`. Quinn has no getters.
+    let expected = " receive_window: 10000000,";
+
+    let (chain, key) = self_signed_cert();
+    let client = Client::new(client_config_for(sha256(&chain[0]))).expect("client");
+    let config = format!("{:?}", client.inner);
+    assert!(config.contains(expected), "{config}");
+
+    let server = Server::new(ServerConfig {
+        certificate_chain: chain,
+        private_key: key,
+        bind: "127.0.0.1:0".to_string(),
+        congestion_control: None,
+        max_idle_timeout_secs: None,
+        keep_alive_interval_secs: None,
+    })
+    .expect("server");
+    let config = format!("{:?}", server.transport_config);
+    assert!(config.contains(expected), "{config}");
+}
+
 #[tokio::test]
 async fn echo_datagram() {
     let (chain, key) = self_signed_cert();

@@ -90,6 +90,13 @@ Linux. Construction fails on Linux when no system CA certificate can be loaded.
 
 Keep the Session object alive while using its streams. Streams do not retain the Session: releasing the final Session reference closes the connection, even if stream objects remain. A helper that returns streams must also return or retain their Session. An explicit close already underway keeps its bounded graceful close after the Session is released; awaiting closure lets it finish, but timeout or cancellation can prevent capsule delivery.
 
+## Unread streams
+
+Each session buffers at most 10 MB of stream data you have not read. The limit is not
+configurable. At that point the peer cannot send on any stream, so read every
+incoming stream or `stop()` it; see
+[the receive window](https://github.com/moq-dev/web-transport/blob/main/rs/web-transport-quinn/README.md#connection-receive-window) for details.
+
 ## API overview
 
 Reject with ordinary response headers, retaining repeated values:

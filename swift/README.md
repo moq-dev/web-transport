@@ -99,6 +99,13 @@ Keep the Session object alive while using its streams. Streams do not retain the
 
 Swift can release a local after its last use, before its lexical scope ends. For async stream work, put `defer { withExtendedLifetime(session) {} }` in the scope that awaits the stream operations. This uses [`withExtendedLifetime`](https://developer.apple.com/documentation/swift/withextendedlifetime(_:_:)) at scope exit to retain the Session across those awaits. Close the Session explicitly when finished.
 
+## Unread streams
+
+Each session buffers at most 10 MB of stream data you have not read. The limit is not
+configurable. At that point the peer cannot send on any stream, so read every
+incoming stream or `stop` it; see
+[the receive window](../rs/web-transport-quinn/README.md#connection-receive-window) for details.
+
 ## Local development
 
 On macOS, from the repository root:

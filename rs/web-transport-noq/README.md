@@ -121,6 +121,32 @@ client's first handshake; unlike `with_system_roots()`, this path does not check
 least 32 bytes of entropy, for endpoints whose reset and Retry tokens must survive
 restarts: pass them to `EndpointConfig::new` and `ServerConfig::new`.
 
+## Transport configuration
+
+`ClientBuilder::with_transport_config` and `ServerBuilder::with_transport_config` take a
+`noq::TransportConfig`. When omitted, the builders use `default_transport_config()`:
+Noq's defaults with a finite connection receive window. An explicit `LowLatency` or
+`Throughput` congestion choice overrides only the configuration's congestion
+controller, regardless of builder call order.
+
+### Connection receive window
+
+`default_transport_config()` limits each connection to `DEFAULT_RECEIVE_WINDOW`
+(10 MB) of stream data that the application has not read, where Noq alone sets no
+limit. A configuration passed to `with_transport_config` replaces this one, so its
+own `receive_window` applies, including Noq's unbounded default. Start from
+`default_transport_config()` to keep the limit.
+
+**Unread streams can stall the whole session.** Each stream can hold up to 1.25 MB
+(Noq's `stream_receive_window`), so 8 full unread streams use up the 10 MB and block
+every other stream, including new ones and the HTTP/3 control and CONNECT streams.
+Datagrams are unaffected. Reading an unread stream or calling `stop()` on it
+recovers its share. Noq announces freed space only once it reaches an eighth of the
+window, so freeing less than that may not unblock the peer.
+
+Quinn's README covers [throughput](../web-transport-quinn/README.md#connection-receive-window);
+Noq's flow control uses the same rules.
+
 ## API
 The `web-transport-noq` API is almost identical to the Noq API, except that [Connection](https://docs.rs/noq/latest/noq/struct.Connection.html) is called [Session](https://docs.rs/web-transport-noq/latest/web_transport_noq/struct.Session.html).
 

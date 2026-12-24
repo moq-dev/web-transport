@@ -68,6 +68,13 @@ const session = new Session("https://example.com:4443/path", {
 
 QUIC uses the smaller of both peers' idle timeouts, so disabling one endpoint's timeout leaves the peer's in effect. To keep an otherwise idle session open, set `keepAliveInterval` below the effective idle timeout on either endpoint. An expired idle timeout is a connection failure, so it rejects `session.closed` with a session `WebTransportError`.
 
+### Unread streams
+
+Each session buffers at most 10 MB of stream data you have not read. The limit is not
+configurable. At that point the peer cannot send on any stream, so read every
+incoming stream or `cancel()` it; see
+[the receive window](https://github.com/moq-dev/web-transport/blob/main/rs/web-transport-quinn/README.md#connection-receive-window) for details.
+
 ### Polyfill
 
 Install `Session` as the global `WebTransport` for libraries that expect the browser API:

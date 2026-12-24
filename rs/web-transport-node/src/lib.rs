@@ -193,12 +193,12 @@ pub struct NapiServerOptions {
     pub keep_alive_interval: Option<f64>,
 }
 
-/// Build Quinn's transport configuration, changing only the options that were supplied.
+/// Build the default transport configuration, changing only the options that were supplied.
 fn transport_config(
     idle_timeout: Option<f64>,
     keep_alive_interval: Option<f64>,
 ) -> Result<web_transport_quinn::quinn::TransportConfig> {
-    let mut config = web_transport_quinn::quinn::TransportConfig::default();
+    let mut config = web_transport_quinn::default_transport_config();
     if let Some(ms) = idle_timeout {
         let timeout = millis("idleTimeout", ms)?
             .map(web_transport_quinn::quinn::IdleTimeout::try_from)
@@ -376,12 +376,19 @@ mod option_tests {
         assert_eq!(format!("{:?}", actual.unwrap()), format!("{expected:?}"));
     }
 
+    /// Quinn's defaults with the connection receive window this binding documents.
+    fn bounded() -> TransportConfig {
+        let mut config = TransportConfig::default();
+        config.receive_window(10_000_000u32.into());
+        config
+    }
+
     #[test]
-    fn omitted_options_keep_quinn_defaults() {
-        let expected = TransportConfig::default();
+    fn omitted_options_keep_defaults() {
+        let expected = bounded();
         assert_config(transport_config(None, None), &expected);
         // The default this binding documents.
-        let mut thirty = TransportConfig::default();
+        let mut thirty = bounded();
         thirty.max_idle_timeout(Some(Duration::from_secs(30).try_into().unwrap()));
         thirty.keep_alive_interval(None);
         assert_eq!(format!("{expected:?}"), format!("{thirty:?}"));
@@ -389,7 +396,7 @@ mod option_tests {
 
     #[test]
     fn options_set_idle_timeout_and_keep_alive() {
-        let mut expected = TransportConfig::default();
+        let mut expected = bounded();
         expected
             .max_idle_timeout(Some(
                 IdleTimeout::try_from(Duration::from_millis(1500)).unwrap(),
@@ -400,7 +407,7 @@ mod option_tests {
 
     #[test]
     fn zero_disables() {
-        let mut expected = TransportConfig::default();
+        let mut expected = bounded();
         expected.max_idle_timeout(None).keep_alive_interval(None);
         assert_config(transport_config(Some(0.0), Some(0.0)), &expected);
         assert_config(transport_config(Some(-0.0), None), &expected);
@@ -409,7 +416,7 @@ mod option_tests {
     #[test]
     fn largest_safe_integer_is_accepted() {
         let max = 9_007_199_254_740_991.0;
-        let mut expected = TransportConfig::default();
+        let mut expected = bounded();
         expected
             .max_idle_timeout(Some(
                 IdleTimeout::try_from(Duration::from_millis(max as u64)).unwrap(),

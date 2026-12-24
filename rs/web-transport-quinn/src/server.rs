@@ -8,7 +8,9 @@ use futures::{
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
-use crate::client::{controller_factory, transport_config, ControllerFactory};
+use crate::client::{
+    controller_factory, default_transport_config, transport_config, ControllerFactory,
+};
 use crate::{crypto, CongestionControl};
 use crate::{
     proto::{ConnectRequest, ConnectResponse},
@@ -37,7 +39,7 @@ impl ServerBuilder {
         Self {
             provider: crypto::default_provider(),
             addr: "[::]:443".parse().unwrap(),
-            transport: quinn::TransportConfig::default(),
+            transport: default_transport_config(),
             congestion_controller: None,
         }
     }
@@ -47,7 +49,10 @@ impl ServerBuilder {
         Self { addr, ..self }
     }
 
-    /// Use the supplied QUIC transport configuration instead of Quinn's defaults.
+    /// Use the supplied QUIC transport configuration instead of [`default_transport_config`].
+    ///
+    /// It replaces every default, including the bound on the connection receive window.
+    /// Start from [`default_transport_config`] to keep that bound.
     ///
     /// An explicit [`Self::with_congestion_control`] choice overrides only its
     /// congestion controller, regardless of the order these methods are called.

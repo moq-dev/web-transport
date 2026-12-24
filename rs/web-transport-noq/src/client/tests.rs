@@ -8,6 +8,48 @@ fn client() -> Client {
         .unwrap()
 }
 
+/// Noq exposes these settings only through Debug.
+pub(crate) fn assert_transport(config: &impl std::fmt::Debug, expected: &noq::TransportConfig) {
+    let expected = format!("{expected:?}");
+    let config = format!("{config:?}");
+    assert!(config.contains(&expected), "{config}");
+}
+
+/// A caller's configuration, whose receive window is not our default.
+pub(crate) fn custom_transport() -> noq::TransportConfig {
+    let mut transport = noq::TransportConfig::default();
+    transport
+        .receive_window(4_194_304u32.into())
+        .keep_alive_interval(Some(std::time::Duration::from_secs(3)));
+    transport
+}
+
+#[test]
+fn builder_transport_reaches_the_config() {
+    let mut expected = noq::TransportConfig::default();
+    expected.receive_window(DEFAULT_RECEIVE_WINDOW.into());
+    assert_transport(&client().config, &expected);
+
+    for transport_first in [false, true] {
+        let (transport, low_latency) = (custom_transport(), CongestionControl::LowLatency);
+        let builder = if transport_first {
+            ClientBuilder::new()
+                .with_transport_config(transport)
+                .with_congestion_control(low_latency)
+        } else {
+            ClientBuilder::new()
+                .with_congestion_control(low_latency)
+                .with_transport_config(transport)
+        };
+        let client = builder
+            .clone()
+            .dangerous()
+            .with_no_certificate_verification()
+            .unwrap();
+        assert_transport(&client.config, &custom_transport());
+    }
+}
+
 fn bound(client: &Client) -> Vec<SocketAddr> {
     client
         .endpoints

@@ -36,6 +36,21 @@ pub(crate) fn controller_factory(algorithm: CongestionControl) -> Option<Control
     }
 }
 
+/// The connection receive window [`default_transport_config`] sets, in bytes.
+///
+/// This bounds how much unread stream data a peer can make one connection buffer.
+pub const DEFAULT_RECEIVE_WINDOW: u32 = 10_000_000;
+
+/// Quinn's defaults with a finite connection receive window, [`DEFAULT_RECEIVE_WINDOW`].
+///
+/// The builders start from this. Pass a modified copy to `with_transport_config` to change
+/// other settings while keeping the bound.
+pub fn default_transport_config() -> quinn::TransportConfig {
+    let mut transport = quinn::TransportConfig::default();
+    transport.receive_window(DEFAULT_RECEIVE_WINDOW.into());
+    transport
+}
+
 /// The transport config shared by both builders, so the client and server can't
 /// drift on which knobs actually get applied.
 pub(crate) fn transport_config(
@@ -64,12 +79,15 @@ impl ClientBuilder {
     pub fn new() -> Self {
         Self {
             provider: crypto::default_provider(),
-            transport: quinn::TransportConfig::default(),
+            transport: default_transport_config(),
             congestion_controller: None,
         }
     }
 
-    /// Use the supplied QUIC transport configuration instead of Quinn's defaults.
+    /// Use the supplied QUIC transport configuration instead of [`default_transport_config`].
+    ///
+    /// It replaces every default, including the bound on the connection receive window.
+    /// Start from [`default_transport_config`] to keep that bound.
     ///
     /// An explicit [`Self::with_congestion_control`] choice overrides only its
     /// congestion controller, regardless of the order these methods are called.

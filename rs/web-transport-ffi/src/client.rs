@@ -60,7 +60,7 @@ impl Default for ClientConfig {
 /// A reusable endpoint for opening outgoing WebTransport sessions.
 #[derive(uniffi::Object)]
 pub struct Client {
-    inner: web_transport_quinn::Client,
+    pub(crate) inner: web_transport_quinn::Client,
 }
 
 #[uniffi::export]
@@ -106,7 +106,7 @@ impl Client {
 
         tls_config.alpn_protocols = vec![web_transport_quinn::ALPN.as_bytes().to_vec()];
 
-        let mut transport = quinn::TransportConfig::default();
+        let mut transport = web_transport_quinn::default_transport_config();
         transport.max_idle_timeout(
             config
                 .max_idle_timeout_secs

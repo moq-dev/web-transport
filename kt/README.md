@@ -115,6 +115,13 @@ Keep the Session object alive while using its streams. Streams do not retain the
 
 A local binding alone does not guarantee JVM reachability through the end of its lexical scope. Keep a Session use after the last stream operation, for example `try { /* stream work */ } finally { session.close(code = 0U, reason = "") }` when that scope owns the connection. If another owner controls closure, use [`Reference.reachabilityFence(session)`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/Reference.html#reachabilityFence(java.lang.Object)) in `finally` on JVMs that provide that API.
 
+## Unread streams
+
+Each session buffers at most 10 MB of stream data you have not read. The limit is not
+configurable. At that point the peer cannot send on any stream, so read every
+incoming stream or `stop` it; see
+[the receive window](../rs/web-transport-quinn/README.md#connection-receive-window) for details.
+
 ## Build
 
 ```sh

@@ -3,6 +3,9 @@ use std::sync::Arc;
 use futures::{future::BoxFuture, stream::FuturesUnordered, StreamExt};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
+use crate::client::{
+    controller_factory, default_transport_config, transport_config, ControllerFactory,
+};
 use crate::{crypto, CongestionControl};
 use crate::{
     proto::{ConnectRequest, ConnectResponse},
@@ -15,8 +18,8 @@ use crate::{
 pub struct ServerBuilder {
     provider: crypto::Provider,
     addr: std::net::SocketAddr,
-    congestion_controller:
-        Option<Arc<dyn noq::congestion::ControllerFactory + Send + Sync + 'static>>,
+    transport: noq::TransportConfig,
+    congestion_controller: Option<ControllerFactory>,
 }
 
 impl Default for ServerBuilder {
@@ -31,6 +34,7 @@ impl ServerBuilder {
         Self {
             provider: crypto::default_provider(),
             addr: "[::]:443".parse().unwrap(),
+            transport: default_transport_config(),
             congestion_controller: None,
         }
     }
@@ -40,17 +44,24 @@ impl ServerBuilder {
         Self { addr, ..self }
     }
 
-    /// Enable the specified congestion controller.
-    pub fn with_congestion_control(mut self, algorithm: CongestionControl) -> Self {
-        self.congestion_controller = match algorithm {
-            CongestionControl::LowLatency => Some(Arc::new(noq::congestion::Bbr3Config::default())),
-            // TODO BBR is also higher throughput in theory.
-            CongestionControl::Throughput => {
-                Some(Arc::new(noq::congestion::CubicConfig::default()))
-            }
-            CongestionControl::Default => None,
-        };
+    /// Use the supplied QUIC transport configuration instead of [`default_transport_config`].
+    ///
+    /// It replaces every default, including the bound on the connection receive window.
+    /// Start from [`default_transport_config`] to keep that bound.
+    ///
+    /// An explicit [`Self::with_congestion_control`] choice overrides only its
+    /// congestion controller, regardless of the order these methods are called.
+    pub fn with_transport_config(mut self, transport: noq::TransportConfig) -> Self {
+        self.transport = transport;
+        self
+    }
 
+    /// Override the transport configuration's congestion controller.
+    ///
+    /// [`CongestionControl::Default`] preserves the supplied configuration's
+    /// controller, or Noq's default when no configuration is supplied.
+    pub fn with_congestion_control(mut self, algorithm: CongestionControl) -> Self {
+        self.congestion_controller = controller_factory(algorithm);
         self
     }
 
@@ -61,6 +72,20 @@ impl ServerBuilder {
         chain: Vec<CertificateDer<'static>>,
         key: PrivateKeyDer<'static>,
     ) -> Result<Server, ServerError> {
+        let addr = self.addr;
+        let config = self.config(chain, key)?;
+
+        let server = crate::endpoint(crypto::endpoint_config()?, Some(config), addr)
+            .map_err(|e| ServerError::IoError(e.into()))?;
+
+        Ok(Server::new(server))
+    }
+
+    fn config(
+        self,
+        chain: Vec<CertificateDer<'static>>,
+        key: PrivateKeyDer<'static>,
+    ) -> Result<noq::ServerConfig, ServerError> {
         // Standard Noq setup
         let mut config = rustls::ServerConfig::builder_with_provider(self.provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])?
@@ -71,12 +96,13 @@ impl ServerBuilder {
 
         let config = noq::crypto::rustls::QuicServerConfig::try_from(config)
             .map_err(|_| crypto::ConfigError::NoInitialCipherSuite)?;
-        let config = crypto::server_config(Arc::new(config))?;
+        let mut config = crypto::server_config(Arc::new(config))?;
+        config.transport_config(transport_config(
+            self.transport,
+            self.congestion_controller.as_ref(),
+        ));
 
-        let server = crate::endpoint(crypto::endpoint_config()?, Some(config), self.addr)
-            .map_err(|e| ServerError::IoError(e.into()))?;
-
-        Ok(Server::new(server))
+        Ok(config)
     }
 }
 
@@ -188,3 +214,6 @@ impl core::ops::Deref for Request {
         &self.connect
     }
 }
+
+#[cfg(test)]
+mod tests;

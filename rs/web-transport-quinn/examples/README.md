@@ -12,3 +12,10 @@ QUIC requires TLS, so first generate a short-lived certificate. From the reposit
 -   Run the Rust client: `cargo run -p web-transport-quinn --example echo-client -- --tls-cert dev/localhost.crt`
 
 Rerun `dev/setup` once the certificate expires after 10 days.
+
+## Receive window
+
+[receive-window](receive-window.rs) reports how the connection receive window affects
+throughput and unread streams, over an in-process link with limited bandwidth and
+delay. It needs no certificate or privileges and enforces no thresholds:
+`cargo run --release -p web-transport-quinn --example receive-window`

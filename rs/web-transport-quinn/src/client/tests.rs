@@ -40,9 +40,12 @@ pub(crate) fn custom_transport() -> (quinn::TransportConfig, Arc<AtomicUsize>) {
 pub(crate) fn assert_transport(config: &impl std::fmt::Debug, custom: bool) {
     // Quinn exposes these settings only through Debug.
     let expected = if custom {
+        // Its receive window is Quinn's, so this also proves a caller's window wins.
         custom_transport().0
     } else {
-        quinn::TransportConfig::default()
+        let mut transport = quinn::TransportConfig::default();
+        transport.receive_window(DEFAULT_RECEIVE_WINDOW.into());
+        transport
     };
     let expected = format!("{expected:?}");
     let config = format!("{config:?}");
