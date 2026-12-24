@@ -43,6 +43,21 @@ The default features are `metrics` and `portmapper`. Enable `qlog` for QUIC logs
 With iroh's built-in TLS providers disabled, use `presets::Empty` and configure
 relays and address lookup as needed.
 
+## Handshake timeout
+
+`H3Request::accept` waits as long as the client keeps the connection open. Bound it
+yourself so a stalled client cannot hold the connection. Cancelling it drops the
+connection, which closes it unless you kept a clone:
+
+```rust,no_run
+use std::time::Duration;
+use web_transport_iroh::{iroh::endpoint::Connection, H3Request, Session};
+async fn accept(conn: Connection) -> Result<Session, Box<dyn std::error::Error>> {
+let request = tokio::time::timeout(Duration::from_secs(30), H3Request::accept(conn)).await??;
+Ok(request.ok().await?)
+}
+```
+
 ## Connection receive window
 
 iroh does not limit how much unread stream data a peer can make one connection buffer

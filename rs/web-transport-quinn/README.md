@@ -179,6 +179,12 @@ at 100 ms for 10 MB. A larger window raises that cap and the memory a peer can h
 the sender's own `send_window` (10 MB by default in Quinn) limits it to about 790 Mbps.
 [`receive-window`](examples/receive-window.rs) measures both; see [the examples](examples/README.md#receive-window).
 
+## Handshake timeout
+
+`Server::accept` closes a client's connection when its handshake (QUIC, the HTTP/3 SETTINGS exchange and the CONNECT request) takes longer than 30 seconds. Use `with_handshake_timeout` on `ServerBuilder` or `Server` to change the limit, or pass `None` to remove it.
+
+Handshakes only progress inside `Server::accept`, so only that time counts: a slow accept loop does not drop healthy clients. QUIC's idle timeout still applies in between.
+
 ## API
 `Session::closed` preserves the first close reason. A clean CONNECT-stream FIN without
 a close capsule reports `WebTransportError::Closed(0, "")`; malformed or interrupted

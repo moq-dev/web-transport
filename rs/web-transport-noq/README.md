@@ -147,6 +147,12 @@ window, so freeing less than that may not unblock the peer.
 Quinn's README covers [throughput](../web-transport-quinn/README.md#connection-receive-window);
 Noq's flow control uses the same rules.
 
+## Handshake timeout
+
+`Server::accept` closes a client's connection when its handshake (QUIC, the HTTP/3 SETTINGS exchange and the CONNECT request) takes longer than 30 seconds. Use `with_handshake_timeout` on `ServerBuilder` or `Server` to change the limit, or pass `None` to remove it.
+
+Handshakes only progress inside `Server::accept`, so only that time counts: a slow accept loop does not drop healthy clients. QUIC's idle timeout still applies in between.
+
 ## API
 The `web-transport-noq` API is almost identical to the Noq API, except that [Connection](https://docs.rs/noq/latest/noq/struct.Connection.html) is called [Session](https://docs.rs/web-transport-noq/latest/web_transport_noq/struct.Session.html).
 

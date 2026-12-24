@@ -191,6 +191,9 @@ pub struct NapiServerOptions {
     /// Milliseconds without sending before a keep-alive packet is sent, which keeps an otherwise
     /// idle connection open when shorter than the idle timeout. Omitted or 0 sends none.
     pub keep_alive_interval: Option<f64>,
+    /// Milliseconds a client may take to complete its handshake before it is dropped, or 0 for no
+    /// limit. Omitted keeps the 30000 ms default. Only time spent waiting in `accept` counts.
+    pub handshake_timeout: Option<f64>,
 }
 
 /// Build the default transport configuration, changing only the options that were supplied.
@@ -305,6 +308,11 @@ impl NapiServer {
         let options = options.unwrap_or_default();
         napi::bindgen_prelude::within_runtime_if_available(|| {
             let transport = transport_config(options.idle_timeout, options.keep_alive_interval)?;
+            let mut builder =
+                web_transport_quinn::ServerBuilder::new().with_transport_config(transport);
+            if let Some(ms) = options.handshake_timeout {
+                builder = builder.with_handshake_timeout(millis("handshakeTimeout", ms)?);
+            }
 
             let certs = CertificateDer::pem_slice_iter(&cert_pem)
                 .collect::<std::result::Result<Vec<_>, _>>()
@@ -314,9 +322,8 @@ impl NapiServer {
 
             let addr: std::net::SocketAddr = addr.parse().map_err(reason)?;
 
-            let server = web_transport_quinn::ServerBuilder::new()
+            let server = builder
                 .with_addr(addr)
-                .with_transport_config(transport)
                 .with_certificate(certs, key)
                 .map_err(reason)?;
 
@@ -483,6 +490,18 @@ mod option_tests {
         .err()
         .unwrap();
         assert!(err.reason.starts_with("keepAliveInterval "));
+        let err = NapiServer::bind(
+            "127.0.0.1:0".into(),
+            Vec::new().into(),
+            Vec::new().into(),
+            Some(NapiServerOptions {
+                handshake_timeout: Some(0.5),
+                ..Default::default()
+            }),
+        )
+        .err()
+        .unwrap();
+        assert!(err.reason.starts_with("handshakeTimeout "));
     }
 }
 
@@ -512,6 +531,59 @@ mod server_tests {
             .with_certificate(vec![cert.cert.der().clone()], key)
             .unwrap();
         NapiServer::new(server).unwrap()
+    }
+
+    #[tokio::test]
+    async fn handshake_timeout_drops_a_stalled_client() {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let server = NapiServer::bind(
+            "127.0.0.1:0".into(),
+            cert.cert.pem().into_bytes().into(),
+            cert.signing_key.serialize_pem().into_bytes().into(),
+            Some(NapiServerOptions {
+                // Leaves only the handshake timeout to drop the connection.
+                idle_timeout: Some(0.0),
+                handshake_timeout: Some(100.0),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let endpoint: quinn::Endpoint =
+            (**server.inner.server.lock().await.as_ref().unwrap()).clone();
+
+        // Deliver only a client's first packet, so its handshake cannot finish.
+        let relay = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let url: url::Url = format!("https://{}", relay.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let client = web_transport_quinn::ClientBuilder::new()
+            .dangerous()
+            .with_no_certificate_verification()
+            .unwrap();
+        let connecting = tokio::spawn(async move { client.connect(url).await });
+        let mut packet = [0; 2048];
+        let len = relay.recv(&mut packet).await.unwrap();
+        relay
+            .send_to(&packet[..len], endpoint.local_addr().unwrap())
+            .await
+            .unwrap();
+
+        let dropped = async {
+            while endpoint.open_connections() == 0 {
+                tokio::task::yield_now().await;
+            }
+            // Skip the timeout, then the draining period.
+            tokio::time::pause();
+            for _ in 0..100 {
+                tokio::time::advance(std::time::Duration::from_millis(100)).await;
+            }
+            assert_eq!(endpoint.open_connections(), 0);
+        };
+        tokio::select! {
+            _ = server.accept() => panic!("accepted a stalled client"),
+            _ = dropped => {}
+        }
+        connecting.abort();
     }
 
     #[tokio::test]

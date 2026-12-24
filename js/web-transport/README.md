@@ -121,6 +121,8 @@ while (true) {
 const server = Server.bind("[::]:4443", cert, key, { keepAliveInterval: 10_000 });
 ```
 
+A client that takes longer than 30 seconds to complete its handshake is dropped. Set `handshakeTimeout` to change the limit in milliseconds, or 0 to remove it. Only time spent waiting in `accept()` counts, so a slow accept loop does not drop healthy clients.
+
 ### Selecting a subprotocol
 
 `request.protocols` lists the subprotocols the client offered, in its order of preference, and is empty when it offered none. Pass one of them to `ok()` to select it, or omit it to select none:

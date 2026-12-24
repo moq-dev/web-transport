@@ -92,6 +92,7 @@ for (const value of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_S
 		() => Server.bind("127.0.0.1:0", pem, pem, { keepAliveInterval: value }),
 		/keepAliveInterval must be/,
 	);
+	assert.throws(() => Server.bind("127.0.0.1:0", pem, pem, { handshakeTimeout: value }), /handshakeTimeout must be/);
 }
 
 console.log("idle");

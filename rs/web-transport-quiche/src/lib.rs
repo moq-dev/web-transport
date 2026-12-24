@@ -31,6 +31,7 @@ pub mod h3;
 mod client;
 mod connection;
 mod error;
+mod handshakes;
 mod recv;
 mod send;
 mod server;

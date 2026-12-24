@@ -49,6 +49,7 @@ fn default_receive_window() {
         congestion_control: None,
         max_idle_timeout_secs: None,
         keep_alive_interval_secs: None,
+        handshake_timeout_secs: Some(30.0),
     })
     .expect("server");
     let config = format!("{:?}", server.transport_config);
@@ -67,6 +68,7 @@ async fn echo_datagram() {
         congestion_control: None,
         max_idle_timeout_secs: Some(10.0),
         keep_alive_interval_secs: None,
+        handshake_timeout_secs: Some(30.0),
     })
     .expect("server");
 
@@ -128,6 +130,7 @@ async fn default_verification_rejects_untrusted_server() {
         congestion_control: None,
         max_idle_timeout_secs: Some(10.0),
         keep_alive_interval_secs: None,
+        handshake_timeout_secs: Some(30.0),
     })
     .expect("server");
     let addr = server.local_addr();
@@ -179,6 +182,7 @@ async fn cancelled_session_calls_release_the_final_owner() {
             congestion_control: None,
             max_idle_timeout_secs: None,
             keep_alive_interval_secs: None,
+            handshake_timeout_secs: Some(30.0),
         })
         .unwrap();
         let addr = server.local_addr();
@@ -314,6 +318,7 @@ async fn dual_family_sessions(
             congestion_control: None,
             max_idle_timeout_secs: Some(10.0),
             keep_alive_interval_secs: None,
+            handshake_timeout_secs: Some(30.0),
         })
         .unwrap();
         let addr = server.local_addr();
@@ -393,6 +398,7 @@ async fn stop_interrupts_a_read_in_flight() {
         congestion_control: None,
         max_idle_timeout_secs: Some(10.0),
         keep_alive_interval_secs: None,
+        handshake_timeout_secs: Some(30.0),
     })
     .expect("server");
     let addr = server.local_addr();
@@ -480,5 +486,134 @@ async fn invalid_stream_codes_fail_wait_closed() {
     let (first, second) = tokio::join!(stream.recv.wait_closed(), stream.recv.wait_closed());
     for result in [first, second] {
         assert!(matches!(result, Err(WebTransportError::Protocol(_))));
+    }
+}
+
+#[test]
+fn server_rejects_invalid_handshake_timeout() {
+    for secs in [-1.0, 0.0, f64::NAN, f64::INFINITY] {
+        let (chain, key) = self_signed_cert();
+        let result = Server::new(ServerConfig {
+            certificate_chain: chain,
+            private_key: key,
+            bind: "127.0.0.1:0".to_string(),
+            congestion_control: None,
+            max_idle_timeout_secs: Some(10.0),
+            keep_alive_interval_secs: None,
+            handshake_timeout_secs: Some(secs),
+        });
+        assert!(
+            matches!(&result, Err(WebTransportError::InvalidArgument(msg)) if msg.contains("handshake_timeout_secs")),
+            "{secs}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancelled_accept_leaves_the_next_request() {
+    use std::{future::Future, task::Poll};
+
+    let (chain, key) = self_signed_cert();
+    let cert_hash = sha256(&chain[0]);
+    let server = Server::new(ServerConfig {
+        certificate_chain: chain,
+        private_key: key,
+        bind: "127.0.0.1:0".to_string(),
+        congestion_control: None,
+        max_idle_timeout_secs: Some(10.0),
+        keep_alive_interval_secs: None,
+        handshake_timeout_secs: Some(30.0),
+    })
+    .expect("server");
+    let addr = server.local_addr();
+
+    {
+        let mut cancelled = std::pin::pin!(server.accept());
+        std::future::poll_fn(|cx| {
+            assert!(cancelled.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+    }
+
+    let client = Client::new(client_config_for(cert_hash)).expect("client");
+    let accept = async {
+        let request = server.accept().await.expect("accept");
+        request.accept().await.expect("ok")
+    };
+    let connect = client.connect(format!("https://{}:{}", addr.host, addr.port));
+    let (_session, connected) =
+        tokio::time::timeout(TIMEOUT, async { tokio::join!(accept, connect) })
+            .await
+            .expect("request was lost");
+    connected.expect("connect");
+}
+
+#[tokio::test]
+async fn handshake_timeout_drops_a_stalled_client() {
+    use std::sync::Arc;
+
+    use web_transport_quinn::crypto;
+
+    let (chain, key) = self_signed_cert();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(chain[0].clone().into()).unwrap();
+    let server = Server::new(ServerConfig {
+        certificate_chain: chain,
+        private_key: key,
+        bind: "127.0.0.1:0".to_string(),
+        congestion_control: None,
+        // Leaves only the handshake timeout to drop the connection.
+        max_idle_timeout_secs: None,
+        keep_alive_interval_secs: None,
+        handshake_timeout_secs: Some(0.1),
+    })
+    .expect("server");
+
+    let mut tls = rustls::ClientConfig::builder_with_provider(crypto::default_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![web_transport_quinn::ALPN.as_bytes().to_vec()];
+    let mut config =
+        quinn::ClientConfig::new(Arc::new(crypto::QuicClientConfig::try_from(tls).unwrap()));
+    let mut transport = quinn::TransportConfig::default();
+    transport.max_idle_timeout(None);
+    config.transport_config(Arc::new(transport));
+    let client = quinn::Endpoint::new(
+        crypto::endpoint_config().unwrap(),
+        None,
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
+        Arc::new(quinn::TokioRuntime),
+    )
+    .unwrap();
+    let addr = server.local_addr();
+    let addr = format!("{}:{}", addr.host, addr.port).parse().unwrap();
+
+    // Never send SETTINGS. A slow host may even run out of time during the QUIC handshake.
+    let stalled = async {
+        match client
+            .connect_with(config, addr, "localhost")
+            .unwrap()
+            .await
+        {
+            Ok(conn) => conn.closed().await,
+            Err(err) => err,
+        }
+    };
+    tokio::select! {
+        _ = server.accept() => panic!("accepted a stalled client"),
+        err = tokio::time::timeout(TIMEOUT, stalled) => {
+            let err = err.expect("not dropped");
+            assert!(
+                matches!(
+                    err,
+                    quinn::ConnectionError::ApplicationClosed(_)
+                        | quinn::ConnectionError::ConnectionClosed(_)
+                ),
+                "{err:?}"
+            );
+        }
     }
 }

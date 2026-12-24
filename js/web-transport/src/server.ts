@@ -3,7 +3,14 @@ import { Request } from "./request.ts";
 import type { SocketAddress, TransportOptions } from "./session.ts";
 
 /** Options for {@link Server.bind}. */
-export type ServerOptions = TransportOptions;
+export interface ServerOptions extends TransportOptions {
+	/**
+	 * Milliseconds a client may take to complete its handshake before it is dropped, or 0 for no limit.
+	 * Defaults to 30000. Only time spent waiting in {@link Server.accept} counts, so a slow accept loop
+	 * does not drop healthy clients. Must be a non-negative safe integer.
+	 */
+	handshakeTimeout?: number;
+}
 
 const { NapiServer } = napi;
 

@@ -1,16 +1,13 @@
 use std::sync::Arc;
-use std::task::Poll;
+use std::time::Duration;
 
-use futures::{
-    future::{BoxFuture, Either},
-    stream::FuturesUnordered,
-    StreamExt,
-};
+use futures::future::Either;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 use crate::client::{
     controller_factory, default_transport_config, transport_config, ControllerFactory,
 };
+use crate::handshakes::{self, Handshakes};
 use crate::{crypto, CongestionControl};
 use crate::{
     proto::{ConnectRequest, ConnectResponse},
@@ -25,6 +22,7 @@ pub struct ServerBuilder {
     addr: std::net::SocketAddr,
     transport: quinn::TransportConfig,
     congestion_controller: Option<ControllerFactory>,
+    handshake_timeout: Option<Duration>,
 }
 
 impl Default for ServerBuilder {
@@ -41,6 +39,7 @@ impl ServerBuilder {
             addr: "[::]:443".parse().unwrap(),
             transport: default_transport_config(),
             congestion_controller: None,
+            handshake_timeout: Some(handshakes::DEFAULT_TIMEOUT),
         }
     }
 
@@ -70,6 +69,14 @@ impl ServerBuilder {
         self
     }
 
+    /// Limit how long a client may take to complete its handshake, or `None` for no limit.
+    ///
+    /// Defaults to 30 seconds. See [`Server::with_handshake_timeout`].
+    pub fn with_handshake_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.handshake_timeout = timeout;
+        self
+    }
+
     /// Supply a certificate used for TLS.
     // TODO support multiple certs based on...?
     pub fn with_certificate(
@@ -78,6 +85,7 @@ impl ServerBuilder {
         key: PrivateKeyDer<'static>,
     ) -> Result<Server, ServerError> {
         let addr = self.addr;
+        let handshake_timeout = self.handshake_timeout;
         let config = self.config(chain, key)?;
 
         let server = quinn::Endpoint::new(
@@ -90,7 +98,7 @@ impl ServerBuilder {
         )
         .map_err(|e| ServerError::IoError(e.into()))?;
 
-        Ok(Server::new(server))
+        Ok(Server::new(server).with_handshake_timeout(handshake_timeout))
     }
 
     fn config(
@@ -120,7 +128,7 @@ impl ServerBuilder {
 /// A WebTransport server that accepts new sessions.
 pub struct Server {
     endpoint: quinn::Endpoint,
-    accept: FuturesUnordered<BoxFuture<'static, Result<Request, ServerError>>>,
+    handshakes: Handshakes<Result<Request, ServerError>>,
 }
 
 impl core::ops::Deref for Server {
@@ -138,23 +146,41 @@ impl Server {
     pub fn new(endpoint: quinn::Endpoint) -> Self {
         Self {
             endpoint,
-            accept: Default::default(),
+            handshakes: Default::default(),
         }
     }
 
+    /// Limit how long a client may take to complete its handshake, or `None` for no limit.
+    ///
+    /// Defaults to 30 seconds. The handshake covers QUIC, the HTTP/3 SETTINGS exchange, and the
+    /// CONNECT request, and the connection is closed when time runs out. Only time spent inside
+    /// [`Self::accept`] counts, so a slow accept loop does not drop healthy clients.
+    pub fn with_handshake_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.handshakes.set_timeout(timeout);
+        self
+    }
+
     /// Accept a new WebTransport session Request from a client.
+    ///
+    /// Clients that fail their handshake, or run out of time for it, are skipped.
+    ///
+    /// # Panics
+    ///
+    /// Panics if [`quinn::default_runtime`] detects no async runtime.
     pub async fn accept(&mut self) -> Option<Request> {
+        let mut handshakes = self.handshakes.drive();
+
         loop {
             // Borrow both halves inside the block so the winner can be handled afterwards.
             let winner = {
                 let incoming = self.endpoint.accept();
-                let pending = &mut self.accept;
-
-                // An empty set of pending handshakes must not end the accept loop.
-                let handshake = futures::future::poll_fn(|cx| match pending.poll_next_unpin(cx) {
-                    Poll::Ready(Some(res)) => Poll::Ready(res),
-                    _ => Poll::Pending,
-                });
+                let handshake = async {
+                    match handshakes.next().await {
+                        Some(res) => res,
+                        // An empty set of pending handshakes must not end the accept loop.
+                        None => std::future::pending().await,
+                    }
+                };
 
                 futures::pin_mut!(incoming, handshake);
 
@@ -169,10 +195,10 @@ impl Server {
             match winner {
                 Either::Left(incoming) => {
                     let conn = incoming?;
-                    self.accept.push(Box::pin(async move {
+                    handshakes.push(async move {
                         let conn = conn.await?;
                         Request::accept(conn).await
-                    }));
+                    });
                 }
                 Either::Right(res) => {
                     if let Ok(session) = res {

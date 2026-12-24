@@ -30,6 +30,7 @@
 mod android;
 mod client;
 mod error;
+mod handshakes;
 mod recv;
 mod send;
 mod server;

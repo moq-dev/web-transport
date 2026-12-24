@@ -30,6 +30,10 @@ pub struct ServerConfig {
     /// Interval between keep-alive probes in seconds, or None to disable them.
     #[uniffi(default = None)]
     pub keep_alive_interval_secs: Option<f64>,
+    /// Seconds a client may take to complete its handshake before it is dropped, or None for no
+    /// limit. Only time spent waiting in `accept` counts.
+    #[uniffi(default = Some(30.0))]
+    pub handshake_timeout_secs: Option<f64>,
 }
 
 /// A listening endpoint for incoming WebTransport requests.
@@ -71,6 +75,17 @@ impl Server {
                 .transpose()
                 .map_err(|_| WebTransportError::invalid("invalid keep_alive_interval_secs"))?,
         );
+        let handshake_timeout = config
+            .handshake_timeout_secs
+            .map(Duration::try_from_secs_f64)
+            .transpose()
+            .map_err(|_| WebTransportError::invalid("invalid handshake_timeout_secs"))?;
+        // Zero would drop every client, not disable the limit as it does elsewhere.
+        if handshake_timeout.is_some_and(|timeout| timeout.is_zero()) {
+            return Err(WebTransportError::invalid(
+                "handshake_timeout_secs must be positive, or None for no limit",
+            ));
+        }
         match config.congestion_control.unwrap_or_default() {
             CongestionControl::Default => {}
             CongestionControl::Throughput => {
@@ -109,7 +124,8 @@ impl Server {
             .local_addr()
             .map_err(|e| WebTransportError::Io(format!("local_addr: {e}")))?;
 
-        let server = web_transport_quinn::Server::new(endpoint.clone());
+        let server = web_transport_quinn::Server::new(endpoint.clone())
+            .with_handshake_timeout(handshake_timeout);
 
         Ok(Arc::new(Self {
             inner: Arc::new(Mutex::new(server)),
@@ -127,11 +143,11 @@ impl Server {
     /// Returns `None` once the endpoint is closed.
     pub async fn accept(&self) -> Option<Arc<SessionRequest>> {
         let inner = self.inner.clone();
-        let handle = RUNTIME.spawn(async move {
-            let mut guard = inner.lock().await;
-            guard.accept().await
-        });
-        let req = handle.await.ok().flatten()?;
+        // Abort when cancelled: a detached accept would take the next request and drop it.
+        let req = spawn_abortable(async move { Ok(inner.lock().await.accept().await) })
+            .await
+            .ok()
+            .flatten()?;
         Some(SessionRequest::new(req))
     }
 

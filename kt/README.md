@@ -81,6 +81,11 @@ Omit `congestionControl` or pass `null` in `ClientConfig` or `ServerConfig` to
 use the transport default. An explicit choice such as
 `uniffi.web_transport.CongestionControl.THROUGHPUT` overrides it.
 
+Servers drop clients that take longer than 30 seconds to complete their handshake.
+Set `handshakeTimeoutSecs` in `ServerConfig` to change the limit, or to `null` to
+remove it. Only time spent waiting in `accept()` counts, so a slow accept loop does
+not drop healthy clients.
+
 ## Certificate verification
 
 Without `serverCertificateHashes` or `noCertVerification`, clients verify servers with

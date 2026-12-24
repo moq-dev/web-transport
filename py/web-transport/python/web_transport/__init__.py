@@ -561,8 +561,14 @@ class Server:
         congestion_control: _CongestionStr = "default",
         max_idle_timeout: float | None = 30,
         keep_alive_interval: float | None = None,
+        handshake_timeout: float | None = 30,
     ) -> None:
-        """Bind a UDP listener using a DER certificate chain and private key."""
+        """Bind a UDP listener using a DER certificate chain and private key.
+
+        Clients that take longer than ``handshake_timeout`` seconds to complete their
+        handshake are dropped, or never with None. Only time spent waiting in
+        :meth:`accept` counts.
+        """
         cfg = _uniffi.ServerConfig(
             certificate_chain=certificate_chain,
             private_key=private_key,
@@ -570,6 +576,7 @@ class Server:
             congestion_control=_congestion(congestion_control),
             max_idle_timeout_secs=max_idle_timeout,
             keep_alive_interval_secs=keep_alive_interval,
+            handshake_timeout_secs=handshake_timeout,
         )
         try:
             self._inner = _uniffi.Server(cfg)

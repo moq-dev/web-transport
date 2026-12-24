@@ -192,6 +192,11 @@ export interface NapiServerOptions {
 	 * idle connection open when shorter than the idle timeout. Omitted or 0 sends none.
 	 */
 	keepAliveInterval?: number;
+	/**
+	 * Milliseconds a client may take to complete its handshake before it is dropped, or 0 for no
+	 * limit. Omitted keeps the 30000 ms default. Only time spent waiting in `accept` counts.
+	 */
+	handshakeTimeout?: number;
 }
 
 /** The address of a UDP socket. */

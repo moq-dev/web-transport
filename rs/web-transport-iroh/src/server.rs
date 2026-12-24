@@ -42,6 +42,9 @@ impl QuicRequest {
 
 impl H3Request {
     /// Accept a new H3 WebTransport session from a client.
+    ///
+    /// This has no deadline of its own: wrap it in a timeout so a stalled client cannot hold the
+    /// connection. Cancelling it drops `conn`, which closes it unless another clone exists.
     pub async fn accept(conn: Connection) -> Result<Self, ServerError> {
         // Perform the H3 handshake by sending/receiving SETTINGS frames.
         let settings = Settings::connect(&conn).await?;

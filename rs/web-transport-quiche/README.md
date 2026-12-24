@@ -27,6 +27,12 @@ Use `while let Some(request) = server.accept().await?` as in the [echo server](e
 A listener error stops all listeners and is reported once. Clean shutdown returns
 `Ok(None)`. The WebTransport server skips failed client handshakes and keeps listening.
 
+## Handshake timeout
+
+`Server::accept` closes a client's connection when its handshake (QUIC, the HTTP/3 SETTINGS exchange and the CONNECT request) takes longer than 30 seconds. Use `with_handshake_timeout` on `ServerBuilder` or `Server` to change the limit, or pass `None` to remove it.
+
+Handshakes only progress inside `Server::accept`, so only that time counts: a slow accept loop does not drop healthy clients. QUIC's idle timeout still applies in between.
+
 ## WebTransport
 [WebTransport](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport_API) is a new web API that allows for low-level, bidirectional communication between a client and a server.
 It's [available in the browser](https://caniuse.com/webtransport) as an alternative to HTTP and WebSockets.

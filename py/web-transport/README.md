@@ -27,6 +27,11 @@ Requires Python 3.12+. Prebuilt wheels are available for Linux, macOS, and Windo
 Both `Client` and `Server` use the transport default when `congestion_control` is
 omitted or set to `"default"`. Use `"throughput"` or `"low_latency"` to override it.
 
+`Server` drops clients that take longer than 30 seconds to complete their handshake.
+Set `handshake_timeout` to change the limit in seconds, or to `None` to remove it.
+Only time spent waiting in `accept()` counts, so a slow accept loop does not drop
+healthy clients.
+
 ## Quick start: Echo server
 
 ```python

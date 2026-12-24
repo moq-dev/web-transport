@@ -11,7 +11,7 @@ import Session, {
 
 const transport: TransportOptions = { idleTimeout: 60_000, keepAliveInterval: 10_000 };
 export const options: SessionOptions = { protocols: ["runtime-test"], ...transport };
-export const serverOptions: ServerOptions = { idleTimeout: 0 };
+export const serverOptions: ServerOptions = { idleTimeout: 0, handshakeTimeout: 5_000 };
 export const bind = (cert: Buffer, key: Buffer): Server => Server.bind("[::]:4443", cert, key, serverOptions);
 export const connect = (url: string): WebTransport => new Session(url, options);
 export const accept = async (server: Server): Promise<WebTransport | null> => {

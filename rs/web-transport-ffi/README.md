@@ -9,6 +9,10 @@ See the [package and backend selection guide](../../PACKAGE-SELECTION.md) for al
 Omitting `congestion_control` in `ClientConfig` or `ServerConfig` selects the
 transport default, as does an explicit `CongestionControl::Default`.
 
+`ServerConfig::handshake_timeout_secs` limits how long a client may take to complete
+its handshake, 30 seconds by default in the generated bindings. See
+[web-transport-quinn](../web-transport-quinn/README.md#handshake-timeout).
+
 Clients lazily share one socket per destination address family: IPv4 uses
 `0.0.0.0:0`, IPv6 uses IPv6-only `[::]:0`, and IPv4-mapped IPv6 uses IPv4.
 Socket setup errors are returned by `connect`. `close` and final client drop
