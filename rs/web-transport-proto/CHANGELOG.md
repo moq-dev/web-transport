@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.7.0...web-transport-proto-v0.8.0) - 2026-12-25
+
+### Fixed
+
+- *(proto)* decode or refuse every complete capsule ([#703](https://github.com/moq-dev/web-transport/pull/703))
+- ship license files in published crates ([#690](https://github.com/moq-dev/web-transport/pull/690))
+
+### Other
+
+- *(release)* stop publishing qmux and fix the changelogs ([#720](https://github.com/moq-dev/web-transport/pull/720))
+- Update UniFFI to 0.33 and sfv to 0.17 while keeping Android API 24 ([#698](https://github.com/moq-dev/web-transport/pull/698))
+- Document exported APIs and enforce coverage in Rust, TypeScript and Python ([#668](https://github.com/moq-dev/web-transport/pull/668))
+- [**breaking**] trim public APIs and bound whole-stream reads ([#662](https://github.com/moq-dev/web-transport/pull/662))
+- Print each error once along source chains ([#659](https://github.com/moq-dev/web-transport/pull/659))
+- Negotiate the draft 15/16 WebTransport handshake ([#653](https://github.com/moq-dev/web-transport/pull/653))
+- Reject non-ASCII CONNECT header values whatever the http version ([#643](https://github.com/moq-dev/web-transport/pull/643))
+- audit test coverage ([#582](https://github.com/moq-dev/web-transport/pull/582))
+- audit the docs ([#581](https://github.com/moq-dev/web-transport/pull/581))
+- audit the code ([#579](https://github.com/moq-dev/web-transport/pull/579))
+
 ### Changed
 
 - [**breaking**] Use `Http3CapsuleReader` for DATA frames or `Capsule::decode` and

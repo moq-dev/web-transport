@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.10](https://github.com/moq-dev/web-transport/compare/web-transport-node-v0.0.9...web-transport-node-v0.0.10) - 2026-12-25
+
+### Added
+
+- bound server handshakes with a configurable deadline ([#715](https://github.com/moq-dev/web-transport/pull/715))
+- bound the default connection receive window at 10 MB ([#714](https://github.com/moq-dev/web-transport/pull/714))
+- *(js)* expose server subprotocols and socket addresses ([#716](https://github.com/moq-dev/web-transport/pull/716))
+
+### Fixed
+
+- ship license files in published crates ([#690](https://github.com/moq-dev/web-transport/pull/690))
+- *(streams)* [**breaking**] distinguish peer stops and resets from clean finishes ([#645](https://github.com/moq-dev/web-transport/pull/645))
+
+### Other
+
+- *(release)* stop publishing qmux and fix the changelogs ([#720](https://github.com/moq-dev/web-transport/pull/720))
+- verify default server receive limits and close the epic ([#717](https://github.com/moq-dev/web-transport/pull/717))
+- Document exported APIs and enforce coverage in Rust, TypeScript and Python ([#668](https://github.com/moq-dev/web-transport/pull/668))
+- Print each error once along source chains ([#659](https://github.com/moq-dev/web-transport/pull/659))
+- Implement TypeScript 7.1's WebTransport members ([#642](https://github.com/moq-dev/web-transport/pull/642))
+- audit the code ([#579](https://github.com/moq-dev/web-transport/pull/579))
+
 ### Changed
 
 - [**breaking**] Rust callers must pass `Option<NapiAcceptOptions>` to `NapiRequest::ok`.

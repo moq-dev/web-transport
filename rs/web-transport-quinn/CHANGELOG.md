@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0](https://github.com/moq-dev/web-transport/compare/web-transport-quinn-v0.14.0...web-transport-quinn-v0.15.0) - 2026-12-25
+
+### Added
+
+- bound server handshakes with a configurable deadline ([#715](https://github.com/moq-dev/web-transport/pull/715))
+- bound the default connection receive window at 10 MB ([#714](https://github.com/moq-dev/web-transport/pull/714))
+
+### Fixed
+
+- tidy HTTP/3 session resource handling and release @moq/web-transport 0.2.1 ([#710](https://github.com/moq-dev/web-transport/pull/710))
+- ship license files in published crates ([#690](https://github.com/moq-dev/web-transport/pull/690))
+- *(streams)* [**breaking**] distinguish peer stops and resets from clean finishes ([#645](https://github.com/moq-dev/web-transport/pull/645))
+- *(nix)* make just ci pass on macOS hosts ([#619](https://github.com/moq-dev/web-transport/pull/619))
+- *(quinn)* [**breaking**] build against rind 0.5 and rind-rustls 0.23.5 ([#611](https://github.com/moq-dev/web-transport/pull/611))
+
+### Other
+
+- *(release)* stop publishing qmux and fix the changelogs ([#720](https://github.com/moq-dev/web-transport/pull/720))
+- Document exported APIs and enforce coverage in Rust, TypeScript and Python ([#668](https://github.com/moq-dev/web-transport/pull/668))
+- share WebTransport trait conformance across native backends ([#663](https://github.com/moq-dev/web-transport/pull/663))
+- [**breaking**] move all stream acceptors to kio 0.7 ([#664](https://github.com/moq-dev/web-transport/pull/664))
+- [**breaking**] trim public APIs and bound whole-stream reads ([#662](https://github.com/moq-dev/web-transport/pull/662))
+- Print each error once along source chains ([#659](https://github.com/moq-dev/web-transport/pull/659))
+- Negotiate the draft 15/16 WebTransport handshake ([#653](https://github.com/moq-dev/web-transport/pull/653))
+- Decide the browser demo's fate ([#644](https://github.com/moq-dev/web-transport/pull/644))
+- audit test coverage ([#582](https://github.com/moq-dev/web-transport/pull/582))
+- audit the docs ([#581](https://github.com/moq-dev/web-transport/pull/581))
+- audit the code ([#579](https://github.com/moq-dev/web-transport/pull/579))
+
 ### Changed
 
 - Servers now close a connection whose handshake takes more than 30 seconds of time

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0](https://github.com/moq-dev/web-transport/compare/web-transport-wasm-v0.8.10...web-transport-wasm-v0.9.0) - 2026-12-25
+
+### Fixed
+
+- ship license files in published crates ([#690](https://github.com/moq-dev/web-transport/pull/690))
+
+### Other
+
+- *(release)* stop publishing qmux and fix the changelogs ([#720](https://github.com/moq-dev/web-transport/pull/720))
+- Document exported APIs and enforce coverage in Rust, TypeScript and Python ([#668](https://github.com/moq-dev/web-transport/pull/668))
+- [**breaking**] trim public APIs and bound whole-stream reads ([#662](https://github.com/moq-dev/web-transport/pull/662))
+- audit the code ([#579](https://github.com/moq-dev/web-transport/pull/579))
+- audit dependencies ([#622](https://github.com/moq-dev/web-transport/pull/622))
+- run no checks on pull requests ([#595](https://github.com/moq-dev/web-transport/pull/595))
+
 ### Changed
 
 - [**breaking**] Pass a byte limit to `generic::RecvStream::read_all` and handle

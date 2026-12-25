@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0](https://github.com/moq-dev/web-transport/compare/web-transport-trait-v0.5.3...web-transport-trait-v0.6.0) - 2026-12-25
+
+### Fixed
+
+- ship license files in published crates ([#690](https://github.com/moq-dev/web-transport/pull/690))
+- *(streams)* [**breaking**] distinguish peer stops and resets from clean finishes ([#645](https://github.com/moq-dev/web-transport/pull/645))
+
+### Other
+
+- Document exported APIs and enforce coverage in Rust, TypeScript and Python ([#668](https://github.com/moq-dev/web-transport/pull/668))
+- share WebTransport trait conformance across native backends ([#663](https://github.com/moq-dev/web-transport/pull/663))
+- [**breaking**] trim public APIs and bound whole-stream reads ([#662](https://github.com/moq-dev/web-transport/pull/662))
+- audit the code ([#579](https://github.com/moq-dev/web-transport/pull/579))
+
 ### Changed
 
 - [**breaking**] Call `RecvStream::read_all(max)` with a byte limit. Handle
