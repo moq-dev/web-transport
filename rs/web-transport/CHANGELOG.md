@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1](https://github.com/moq-dev/web-transport/compare/web-transport-v0.15.0...web-transport-v0.15.1) - 2026-12-25
+
+### Other
+
+- *(changelog)* remove duplicate version entries ([#724](https://github.com/moq-dev/web-transport/pull/724))
+
 ## [0.15.0](https://github.com/moq-dev/web-transport/compare/web-transport-v0.14.1...web-transport-v0.15.0) - 2026-12-25
 
 ### Added
