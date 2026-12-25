@@ -1,4 +1,4 @@
-# Rust crates on rind
+# [S] Rust crates on rind
 
 ## Goal
 
