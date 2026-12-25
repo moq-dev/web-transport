@@ -19,7 +19,17 @@ dependencies {
 ```
 
 The library is built with Kotlin 2.5, so consumers compile with Kotlin 2.4 or newer.
-Android consumers need `minSdk` 24 or higher.
+Android consumers need `minSdk` 24 or higher, and a newer Kotlin than the 2.2 that
+Android Gradle Plugin 9.5 bundles. Set it in the top-level build file:
+
+```kotlin
+// build.gradle.kts
+buildscript {
+    dependencies {
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
+    }
+}
+```
 
 ## Echo client
 
