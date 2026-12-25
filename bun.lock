@@ -37,7 +37,7 @@
     },
     "js/web-transport": {
       "name": "@moq/web-transport",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "devDependencies": {
         "@napi-rs/cli": "^3",
         "@types/bun": "^1.4.5",
@@ -45,11 +45,11 @@
         "typescript": "7.1.1-rc",
       },
       "optionalDependencies": {
-        "@moq/web-transport-darwin-arm64": "0.2.1",
-        "@moq/web-transport-darwin-x64": "0.2.1",
-        "@moq/web-transport-linux-arm64-gnu": "0.2.1",
-        "@moq/web-transport-linux-x64-gnu": "0.2.1",
-        "@moq/web-transport-win32-x64-msvc": "0.2.1",
+        "@moq/web-transport-darwin-arm64": "0.2.2",
+        "@moq/web-transport-darwin-x64": "0.2.2",
+        "@moq/web-transport-linux-arm64-gnu": "0.2.2",
+        "@moq/web-transport-linux-x64-gnu": "0.2.2",
+        "@moq/web-transport-win32-x64-msvc": "0.2.2",
       },
     },
   },
