@@ -1,0 +1,30 @@
+name: Alert
+
+# Sends failed main runs that no pull request or queue shows to t3-alerts, or to
+# Discord when it does not take them. List workflows by `name:`.
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] never runs the failed run's code
+    workflows: [Nightly, release-js, release-rs]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  alert:
+    # Cancelled and skipped runs are not failures.
+    if: >-
+      contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) &&
+      contains(fromJSON('["schedule", "push", "deployment", "workflow_dispatch", "workflow_run"]'), github.event.workflow_run.event) &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    uses: kixel-ai/quest/.github/workflows/ci-alert.yml@5ca6f8e2f526be3ce4ded60a8007f51839a92676 # v0.39.32
+    permissions:
+      actions: read
+      contents: read
+    with:
+      run_id: ${{ github.event.workflow_run.id }}
+      alert_url: https://alerts.kixel.quest/alerts
+    secrets:
+      ALERT_TOKEN: ${{ secrets.ALERT_TOKEN }}
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
