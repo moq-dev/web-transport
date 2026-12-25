@@ -70,27 +70,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - release ([#276](https://github.com/moq-dev/web-transport/pull/276))
 - *(deps)* bump the cargo group with 3 updates ([#270](https://github.com/moq-dev/web-transport/pull/270))
 
-## [0.6.1](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.6.0...web-transport-proto-v0.6.1) - 2026-07-22
-
-### Other
-
-- release ([#318](https://github.com/moq-dev/web-transport/pull/318))
-- release ([#276](https://github.com/moq-dev/web-transport/pull/276))
-- *(deps)* bump the cargo group with 3 updates ([#270](https://github.com/moq-dev/web-transport/pull/270))
-
-## [0.6.1](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.6.0...web-transport-proto-v0.6.1) - 2026-07-16
-
-### Other
-
-- release ([#276](https://github.com/moq-dev/web-transport/pull/276))
-- *(deps)* bump the cargo group with 3 updates ([#270](https://github.com/moq-dev/web-transport/pull/270))
-
-## [0.6.1](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.6.0...web-transport-proto-v0.6.1) - 2026-07-15
-
-### Other
-
-- *(deps)* bump the cargo group with 3 updates ([#270](https://github.com/moq-dev/web-transport/pull/270))
-
 ## [0.6.0](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.5.5...web-transport-proto-v0.6.0) - 2026-03-11
 
 ### Added
@@ -123,25 +102,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix opening connection stability with Chromium as a client ([#168](https://github.com/moq-dev/web-transport/pull/168))
 - release ([#166](https://github.com/moq-dev/web-transport/pull/166))
 
-## [0.5.3](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.5.2...web-transport-proto-v0.5.3) - 2026-02-20
-
-### Other
-
-- Remove FrameTooLarge error variants to avoid semver breakage ([#170](https://github.com/moq-dev/web-transport/pull/170))
-- Fix opening connection stability with Chromium as a client ([#168](https://github.com/moq-dev/web-transport/pull/168))
-- release ([#166](https://github.com/moq-dev/web-transport/pull/166))
-
 ## [0.5.2](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.5.1...web-transport-proto-v0.5.2) - 2026-02-13
 
 ### Other
 
 - release ([#162](https://github.com/moq-dev/web-transport/pull/162))
-- Fix some API mistakes. ([#163](https://github.com/moq-dev/web-transport/pull/163))
-
-## [0.5.2](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.5.1...web-transport-proto-v0.5.2) - 2026-02-13
-
-### Other
-
 - Fix some API mistakes. ([#163](https://github.com/moq-dev/web-transport/pull/163))
 
 ## [0.5.1](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.5.0...web-transport-proto-v0.5.1) - 2026-02-11
