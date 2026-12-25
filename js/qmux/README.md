@@ -1,5 +1,11 @@
 # @moq/qmux
 
+> **Not published from here.** The [`@moq/qmux`](https://www.npmjs.com/package/@moq/qmux)
+> package is released from [moq-dev/moq](https://github.com/moq-dev/moq/tree/main/js/qmux)
+> since 0.4, with a different API; see its
+> [migration guide](https://github.com/moq-dev/moq/blob/main/js/qmux/MIGRATE.md).
+> This copy is 0.3 plus changes that were never released.
+
 A [WebTransport](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport_API) implementation using WebSockets as the underlying transport with [QMux](https://www.ietf.org/archive/id/draft-ietf-quic-qmux-02.html) (draft-ietf-quic-qmux-02, negotiating down to draft-01 and draft-00) framing: a polyfill in browsers, and a server on any runtime that can accept a WebSocket.
 
 QMux brings QUIC's multiplexed streams and flow control to reliable, ordered byte-stream transports like WebSockets. This allows WebTransport applications to seamlessly fall back when QUIC/UDP is blocked by network middleboxes.
@@ -9,7 +15,7 @@ See the [package and backend selection guide](https://github.com/moq-dev/web-tra
 ## Install
 
 ```bash
-npm install @moq/qmux
+npm install @moq/qmux@0.3
 ```
 
 ## Usage

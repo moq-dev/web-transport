@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Servers now close a connection whose handshake takes more than 30 seconds of time
+  spent in `Server::accept`. Change this with
+  `with_handshake_timeout`, where `None` means no limit. `accept` now panics when it
+  detects no async runtime.
+
+- Each connection now buffers at most 10 MB of unread stream data by default. Eight
+  full unread streams stall every other stream in the session until the application
+  reads or stops one. To change it, edit `default_transport_config()` and pass it to
+  `with_transport_config`. A config you already pass keeps its own window.
+
 - Move stream acceptance to kio 0.7. No caller changes are required.
 
 - [**breaking**] Replace `req.remote_address()` with `req.conn().remote_address()`.
@@ -26,30 +36,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RecvStream::received_reset()` returns `ResetError`. Match `SessionError(err)` for
   session failures and `InvalidCode(raw)` for invalid peer codes. The receive
   stream trait's `closed()` now reports peer resets as read errors.
-
-## [0.8.1](https://github.com/moq-dev/web-transport/compare/web-transport-quinn-v0.8.0...web-transport-quinn-v0.8.1) - 2025-09-04
-
-### Other
-
-- Correct features to avoid ring if desired. ([#98](https://github.com/moq-dev/web-transport/pull/98))
-
-## [0.8.0](https://github.com/moq-dev/web-transport/compare/web-transport-quinn-v0.7.3...web-transport-quinn-v0.8.0) - 2025-09-03
-
-### Other
-
-- Use the default CryptoProvider from rustls if set ([#90](https://github.com/moq-dev/web-transport/pull/90))
-- Rename the repo. ([#94](https://github.com/moq-dev/web-transport/pull/94))
-- Add web-transport-trait and web-transport-ws ([#89](https://github.com/moq-dev/web-transport/pull/89))
-- Fix clippy warnings ([#91](https://github.com/moq-dev/web-transport/pull/91))
-- Allow using system roots in the example. ([#88](https://github.com/moq-dev/web-transport/pull/88))
-- Add support for session closed capsule ([#86](https://github.com/moq-dev/web-transport/pull/86))
-# Changelog
-All notable changes to this project will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
 
 ## [0.14.0](https://github.com/moq-dev/web-transport/compare/web-transport-quinn-v0.13.6...web-transport-quinn-v0.14.0) - 2026-11-23
 
@@ -258,6 +244,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add impl Clone for Client ([#104](https://github.com/moq-dev/web-transport/pull/104))
 - Check all feature combinations ([#102](https://github.com/moq-dev/web-transport/pull/102))
 - Add quic_id method to SendStream / RecvStream ([#93](https://github.com/moq-dev/web-transport/pull/93))
+
+## [0.8.1](https://github.com/moq-dev/web-transport/compare/web-transport-quinn-v0.8.0...web-transport-quinn-v0.8.1) - 2025-09-04
+
+### Other
+
+- Correct features to avoid ring if desired. ([#98](https://github.com/moq-dev/web-transport/pull/98))
+
+## [0.8.0](https://github.com/moq-dev/web-transport/compare/web-transport-quinn-v0.7.3...web-transport-quinn-v0.8.0) - 2025-09-03
+
+### Other
+
+- Use the default CryptoProvider from rustls if set ([#90](https://github.com/moq-dev/web-transport/pull/90))
+- Rename the repo. ([#94](https://github.com/moq-dev/web-transport/pull/94))
+- Add web-transport-trait and web-transport-ws ([#89](https://github.com/moq-dev/web-transport/pull/89))
+- Fix clippy warnings ([#91](https://github.com/moq-dev/web-transport/pull/91))
+- Allow using system roots in the example. ([#88](https://github.com/moq-dev/web-transport/pull/88))
+- Add support for session closed capsule ([#86](https://github.com/moq-dev/web-transport/pull/86))
 
 ## [0.7.3](https://github.com/moq-dev/web-transport/compare/web-transport-quinn-v0.7.2...web-transport-quinn-v0.7.3) - 2025-07-20
 

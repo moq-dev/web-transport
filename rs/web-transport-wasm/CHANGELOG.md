@@ -12,20 +12,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**breaking**] Pass a byte limit to `generic::RecvStream::read_all` and handle
   `generic::ReadAllError::{TooLong, Read}`.
 
-## [0.5.2](https://github.com/moq-dev/web-transport/compare/web-transport-wasm-v0.5.1...web-transport-wasm-v0.5.2) - 2025-09-03
-
-### Other
-
-- Rename the repo. ([#94](https://github.com/moq-dev/web-transport/pull/94))
-- Add web-transport-trait and web-transport-ws ([#89](https://github.com/moq-dev/web-transport/pull/89))
-# Changelog
-All notable changes to this project will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
-
 ## [0.8.10](https://github.com/moq-dev/web-transport/compare/web-transport-wasm-v0.8.9...web-transport-wasm-v0.8.10) - 2026-11-23
 
 ### Other
@@ -163,6 +149,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Make traits compatible with WASM ([#107](https://github.com/moq-dev/web-transport/pull/107))
 - Add impl Clone for Client ([#104](https://github.com/moq-dev/web-transport/pull/104))
 - Check all feature combinations ([#102](https://github.com/moq-dev/web-transport/pull/102))
+
+## [0.5.2](https://github.com/moq-dev/web-transport/compare/web-transport-wasm-v0.5.1...web-transport-wasm-v0.5.2) - 2025-09-03
+
+### Other
+
+- Rename the repo. ([#94](https://github.com/moq-dev/web-transport/pull/94))
+- Add web-transport-trait and web-transport-ws ([#89](https://github.com/moq-dev/web-transport/pull/89))
 
 ## [0.5.1](https://github.com/moq-dev/web-transport/compare/web-transport-wasm-v0.5.0...web-transport-wasm-v0.5.1) - 2025-06-02
 

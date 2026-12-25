@@ -4,6 +4,18 @@
 
 ### Changed
 
+- Servers now close a connection whose handshake takes more than 30 seconds of time
+  spent in `Server::accept`. Change this with
+  `with_handshake_timeout`, where `None` means no limit. `accept` now panics when it
+  detects no async runtime.
+
+- Each connection now buffers at most 10 MB of unread stream data by default. Eight
+  full unread streams stall every other stream in the session until the application
+  reads or stops one. To change it, edit `default_transport_config()` and pass it to
+  `with_transport_config`. A config you already pass keeps its own window.
+
+- `ServerBuilder::with_congestion_control` was ignored and now takes effect.
+
 - Move stream acceptance to kio 0.7. No caller changes are required.
 
 - [**breaking**] Deref `Request` to access `ConnectRequest` instead of calling `connect()`.

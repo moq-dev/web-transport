@@ -72,28 +72,6 @@ jobs:
           path: js/web-transport/*.node
           if-no-files-found: error
 
-  release-pure-ts:
-    if: github.repository_owner == 'moq-dev'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: cachix/install-nix-action@v32.1.0
-        with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-
-      - run: nix develop --command bun install
-
-      # Publish dependencies before dependents: qmux depends on web-socket-stream,
-      # so the latter must already be on npm for qmux's published range to resolve.
-      - name: Release @moq/web-socket-stream
-        working-directory: js/web-socket-stream
-        run: nix develop --command bun run release
-
-      - name: Release @moq/qmux
-        working-directory: js/qmux
-        run: nix develop --command bun run release
-
   release-native:
     if: github.repository_owner == 'moq-dev'
     runs-on: ubuntu-latest

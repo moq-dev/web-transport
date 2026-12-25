@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**breaking**] Rust callers must pass `Option<NapiAcceptOptions>` to `NapiRequest::ok`.
+  JavaScript is unaffected.
+
+- Servers now close a connection whose handshake takes more than 30 seconds of time
+  spent in `Server::accept`. Change this with
+  `handshake_timeout` in milliseconds, where 0 means no limit.
+
+- Each connection now buffers at most 10 MB of unread stream data by default. Eight
+  full unread streams stall every other stream in the session until the application
+  reads or stops one. This limit is not configurable.
+
 - Error messages include the full Rust source chain so nested causes remain visible.
 
 ## [0.0.9](https://github.com/moq-dev/web-transport/compare/web-transport-node-v0.0.8...web-transport-node-v0.0.9) - 2026-11-23

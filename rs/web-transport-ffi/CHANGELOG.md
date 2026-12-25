@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Servers now close a connection whose handshake takes more than 30 seconds of time
+  spent in `Server::accept`. Change this with
+  `handshake_timeout_secs`, where `None` means no limit and 0 is rejected.
+
+- Each connection now buffers at most 10 MB of unread stream data by default. Eight
+  full unread streams stall every other stream in the session until the application
+  reads or stops one. This limit is not configurable.
+
+- Cancelling `Server::accept` now stops it in Python and Kotlin. Swift
+  [does not forward cancellation](https://github.com/moq-dev/web-transport/issues/718).
+
 - [**breaking**] Rust callers should obtain sessions, requests and streams from client,
   server and session operations. Their constructors, `map_*_error` helpers and
   `WebTransportError::{invalid, protocol}` are internal. UniFFI is unchanged.

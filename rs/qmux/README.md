@@ -1,5 +1,11 @@
 # qmux
 
+> **Not published from here.** The [`qmux`](https://crates.io/crates/qmux) crate is
+> released from [moq-dev/moq](https://github.com/moq-dev/moq/tree/main/rs/qmux) since 0.8,
+> with a different API; see its
+> [migration guide](https://github.com/moq-dev/moq/blob/main/rs/qmux/MIGRATE.md).
+> This copy is 0.7 plus changes that were never released.
+
 A Rust implementation of the [QMux protocol](https://www.ietf.org/archive/id/draft-ietf-quic-qmux-02.html) (draft-ietf-quic-qmux-02, negotiating down to draft-01 and draft-00).
 
 QMux brings QUIC's multiplexed streams and flow control to reliable, ordered byte-stream transports like TCP and WebSockets. It allows applications built for QUIC to seamlessly fall back to TCP/TLS when UDP is blocked by network middleboxes, without maintaining separate protocol implementations.
@@ -11,7 +17,7 @@ See the [package and backend selection guide](../../PACKAGE-SELECTION.md) for al
 ## Install
 
 ```bash
-cargo add qmux
+cargo add qmux@0.7
 ```
 
 ### Features

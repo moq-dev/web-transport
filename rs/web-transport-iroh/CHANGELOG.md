@@ -4,6 +4,9 @@
 
 ### Changed
 
+- The handshake deadline and 10 MB receive window listed above do not apply to this
+  crate. Its README shows how to set both yourself.
+
 - Move stream acceptance to kio 0.7. No caller changes are required.
 
 - [**breaking**] Remove `UnexpectedEnd` arms on client, server, settings and connect

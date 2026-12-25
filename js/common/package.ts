@@ -1,6 +1,5 @@
 // Script to build and package a workspace for distribution
-// This creates a dist/ folder with the correct paths and dependencies for publishing
-// Split from release.ts to allow building packages without publishing
+// This creates a dist/ folder with the correct paths and dependencies
 
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";

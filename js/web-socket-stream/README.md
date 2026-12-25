@@ -1,5 +1,8 @@
 # @moq/web-socket-stream
 
+> **No longer released.** [`@moq/qmux`](https://github.com/moq-dev/moq/tree/main/js/qmux)
+> 0.4 and later includes its own WebSocket handling. 0.1.1 is the last version.
+
 A polyfill for the [`WebSocketStream`](https://github.com/ricea/websocketstream-explainer) API, which exposes a WebSocket as a `{ readable, writable }` pair of streams with backpressure on the writable.
 
 `WebSocketStream` currently ships only in Chromium. This package wraps a plain `WebSocket` to present the same surface (`opened`, `closed`, `close()`) on every platform — browsers, Node, and Bun.

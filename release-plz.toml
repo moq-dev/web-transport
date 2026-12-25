@@ -11,3 +11,9 @@
 [[package]]
 name = "web-transport-wasm"
 semver_check = false
+
+# moq-dev/moq publishes this crate name. Releasing the copy here would replace
+# that crate with an unrelated API as soon as the version numbers allowed it.
+[[package]]
+name = "qmux"
+release = false

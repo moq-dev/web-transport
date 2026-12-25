@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Servers now close a connection whose handshake takes more than 30 seconds of time
+  spent in `Server::accept`. Change this with
+  `with_handshake_timeout`, where `None` means no limit.
+
+- The 10 MB receive window listed above does not apply to this crate, which already
+  limits unread data. Only its README changed.
+
 - [**breaking**] The `kio` re-export now uses 0.7. Pass
   `web_transport_quiche::kio::Waiter` to `ez` poll methods, including
   `Connection::poll_accept_uni` and `poll_accept_bi`, or upgrade your direct

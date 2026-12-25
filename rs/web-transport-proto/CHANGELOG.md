@@ -17,21 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contextual errors now display only their own message. Follow `Error::source()`
   to include the cause once in a full report.
 
-## [0.2.7](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.2.6...web-transport-proto-v0.2.7) - 2025-09-03
-
-### Other
-
-- Rename the repo. ([#94](https://github.com/moq-dev/web-transport/pull/94))
-- Fix clippy warnings ([#91](https://github.com/moq-dev/web-transport/pull/91))
-- Add support for session closed capsule ([#86](https://github.com/moq-dev/web-transport/pull/86))
-# Changelog
-All notable changes to this project will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
-
 ## [0.7.0](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.6.4...web-transport-proto-v0.7.0) - 2026-11-23
 
 ### Added
@@ -169,6 +154,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Make traits compatible with WASM ([#107](https://github.com/moq-dev/web-transport/pull/107))
 - Check all feature combinations ([#102](https://github.com/moq-dev/web-transport/pull/102))
+
+## [0.2.7](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.2.6...web-transport-proto-v0.2.7) - 2025-09-03
+
+### Other
+
+- Rename the repo. ([#94](https://github.com/moq-dev/web-transport/pull/94))
+- Fix clippy warnings ([#91](https://github.com/moq-dev/web-transport/pull/91))
+- Add support for session closed capsule ([#86](https://github.com/moq-dev/web-transport/pull/86))
 
 ## [0.2.6](https://github.com/moq-dev/web-transport/compare/web-transport-proto-v0.2.5...web-transport-proto-v0.2.6) - 2025-05-15
 
