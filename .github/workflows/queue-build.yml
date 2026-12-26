@@ -15,7 +15,7 @@ jobs:
       github.event_name == 'push' && !github.event.deleted &&
       github.ref_protected &&
       github.ref == 'refs/heads/quest-queue/main/candidate'
-    runs-on: [self-hosted, Linux, X64, public]
+    runs-on: [self-hosted, public-linux-arm64]
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: 0
