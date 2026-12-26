@@ -23,7 +23,6 @@ case "$HOST_TARGET" in
     aarch64-apple-darwin|x86_64-apple-darwin) ;;
     *) echo "swift check: unsupported Rust host $HOST_TARGET" >&2; exit 1 ;;
 esac
-swift --version
 rustc --version
 echo "swift check: building web-transport-ffi for $HOST_TARGET"
 cargo rustc --release --lib --package web-transport-ffi --target "$HOST_TARGET" \
@@ -91,6 +90,7 @@ if [[ ${DEVELOPER_DIR:-} == /nix/store/* || ${SDKROOT:-} == /nix/store/* ]]; the
     unset DEVELOPER_DIR SDKROOT MACOSX_DEPLOYMENT_TARGET
     export PATH="/usr/bin:$PATH"
 fi
+swift --version
 swift build --package-path "$STAGING" --build-tests
 # Only runtime execution has a deadline, separate from compilation. A stuck
 # UniFFI future must fail CI and kill the whole test process group.
