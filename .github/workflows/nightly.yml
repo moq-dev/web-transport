@@ -20,10 +20,71 @@ jobs:
   powerset:
     runs-on: ubuntu-latest
     if: ${{ github.repository_owner == 'moq-dev' }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for changes since the last successful nightly run
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "Nightly was dispatched manually."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          last_success=$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty')
+          if [[ -z "$last_success" ]]; then
+            echo "No successful nightly run was found."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git cat-file -e "$last_success^{commit}" 2>/dev/null || \
+            ! git merge-base --is-ancestor "$last_success" "$GITHUB_SHA"; then
+            echo "The last successful nightly commit is not an ancestor of HEAD."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          paths=(
+            "rs/**"
+            ".cargo/config.toml"
+            "Cargo.toml"
+            "Cargo.lock"
+            "flake.nix"
+            "flake.lock"
+            "justfile"
+            ".github/workflows/nightly.yml"
+          )
+          if git diff --quiet "$last_success..$GITHUB_SHA" -- "${paths[@]}"; then
+            echo "No Rust or build-plan changes since $last_success."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Relevant changes found since $last_success."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up mbx cache
+        if: steps.changes.outputs.changed == 'true'
+        uses: kixel-ai/quest/.github/actions/setup-mbx@3b2b794acdf7fab9ae98b8d602ea04fc1b34f95d # v0.39.37
+        with:
+          auth: oidc
+
       - uses: cachix/install-nix-action@v32.1.1
+        if: steps.changes.outputs.changed == 'true'
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - run: nix develop --command just check-powerset
+        if: steps.changes.outputs.changed == 'true'

@@ -15,6 +15,14 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "rs/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "release-plz.toml"
+      - ".release-plz.toml"
+      - ".github/workflows/release-rs.yml"
+  workflow_dispatch:
 
 jobs:
   release:
@@ -47,8 +55,12 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
       - name: Run release-plz
         uses: MarcoIeni/release-plz-action@v0.5
         env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
           GITHUB_TOKEN: ${{ steps.generate-token.outputs.token }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
