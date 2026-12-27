@@ -51,7 +51,7 @@ pub enum ConnectError {
     #[error("expected https, got: {0:?}")]
     WrongScheme(Option<String>),
 
-    /// The request lacks an authority.
+    /// The request authority is missing or invalid.
     #[error("expected authority header")]
     WrongAuthority,
 
@@ -59,7 +59,7 @@ pub enum ConnectError {
     #[error("expected webtransport or webtransport-h3, got: {0:?}")]
     WrongProtocol(Option<String>),
 
-    /// The request lacks a path.
+    /// The request path is missing or invalid.
     #[error("expected path header")]
     WrongPath,
 
@@ -229,11 +229,38 @@ impl ConnectRequest {
             None => return Err(ConnectError::WrongScheme(None)),
         };
 
+        // Authority accepts userinfo and doesn't require a port suffix to be numeric.
         let authority = headers
             .get(":authority")
             .ok_or(ConnectError::WrongAuthority)?;
+        if authority.is_empty()
+            || authority.contains(['/', '?', '#', '\\', '@'])
+            || authority.chars().any(char::is_whitespace)
+        {
+            return Err(ConnectError::WrongAuthority);
+        }
+        let parsed = authority
+            .parse::<http::uri::Authority>()
+            .map_err(|_| ConnectError::WrongAuthority)?;
+        // RFC 3986 §3.2.3 permits an empty port, which HTTPS treats as the default.
+        let host = parsed.host();
+        if host.is_empty()
+            || (authority != host
+                && authority.strip_suffix(':') != Some(host)
+                && parsed.port().is_none())
+        {
+            return Err(ConnectError::WrongAuthority);
+        }
 
+        // PathAndQuery validates the path and query syntax.
         let path_and_query = headers.get(":path").ok_or(ConnectError::WrongPath)?;
+        if !path_and_query.starts_with('/')
+            || path_and_query.chars().any(char::is_whitespace)
+            || path_and_query.contains('#')
+            || path_and_query.parse::<http::uri::PathAndQuery>().is_err()
+        {
+            return Err(ConnectError::WrongPath);
+        }
 
         let method = headers.get(":method");
         match method
@@ -762,6 +789,9 @@ mod protocol_negotiation {
             .to_string())
     }
 }
+
+#[cfg(test)]
+mod test;
 
 #[cfg(test)]
 mod tests {

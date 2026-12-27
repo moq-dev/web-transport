@@ -16,6 +16,11 @@ connection with `H3_SETTINGS_ERROR`. When using the codec directly, call
 `ConnectRequest::with_peer_settings` before `encode` or `write` to select the
 token. New requests default to `webtransport`.
 
+When decoding a CONNECT request, `ConnectRequest::decode` and `ConnectRequest::read`
+require a host and optional port in `:authority`, without userinfo. The `:path`
+must start with `/` and may include a query. Neither field may contain whitespace
+or a fragment.
+
 This covers HTTP/3 negotiation for a single session. Rust clients can connect
 to webtransport-go v0.12 servers. Rust endpoints omit WebTransport flow-control
 settings and the QUIC `reset_stream_at` transport parameter, so peers requiring
