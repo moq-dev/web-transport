@@ -31,4 +31,4 @@ Implementation steps:
 
 ## Related
 
-- [Adopt quest.lib.mkFlake in flake.nix](/quest/m1/nix-mk-flake.md) - owns `flake.nix`'s `mbx` shell hook and dev shell used by `nightly.yml`
+- [the repository flake](/flake.nix) - selects `quest.lib.mkFlake`, which supplies the mbx shell hook and dev shell used by `nightly.yml`
