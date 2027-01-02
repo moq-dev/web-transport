@@ -18,7 +18,7 @@ jobs:
       contains(fromJSON('["failure", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion) &&
       contains(fromJSON('["schedule", "push", "deployment", "workflow_dispatch", "workflow_run"]'), github.event.workflow_run.event) &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    uses: kixel-ai/quest/.github/workflows/ci-alert.yml@5ca6f8e2f526be3ce4ded60a8007f51839a92676 # v0.39.32
+    uses: kixel-ai/quest/.github/workflows/ci-alert.yml@e23109528a6149c357fb540a6ae709befda4f883 # v0.39.35
     permissions:
       actions: read
       contents: read
